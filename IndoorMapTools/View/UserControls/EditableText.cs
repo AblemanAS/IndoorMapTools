@@ -124,6 +124,7 @@ namespace IndoorMapTools.View.UserControls
             // 이벤트 연결
             textBox.PreviewTextInput += FilterInputText;
             textBox.LostKeyboardFocus += (sender, e) => EndEdit();
+            DataContextChanged += (sender, e) => EndEdit(commit: false);
 
             // 주 TextBlock 클릭 시 편집 모드 시작
             mainTextBlock.InputBindings.Add(new MouseBinding(new SimpleCommand(StartEdit), leftClickGesture));
@@ -184,7 +185,7 @@ namespace IndoorMapTools.View.UserControls
             bool pf = Validator switch
             {
                 ValidationType.None =>              proc(!string.IsNullOrWhiteSpace(text), text),
-                ValidationType.Name =>              proc(!string.IsNullOrWhiteSpace(text), text),
+                ValidationType.Name =>              proc(IsValidName(text), text),
                 ValidationType.Int =>               proc(int.TryParse(text, out var resI), resI),
                 ValidationType.Natural =>           proc(int.TryParse(text, out var resN) && resN >= 0, resN),
                 ValidationType.Float =>             proc(float.TryParse(text, out var resF), resF),
@@ -293,6 +294,14 @@ namespace IndoorMapTools.View.UserControls
             for(int i = 0; i < ACCEPTABLE_SYMBOLS_ENTITY_NAME.Length; i++)
                 if(ACCEPTABLE_SYMBOLS_ENTITY_NAME[i] == ch) return true;
             return false;
+        }
+
+        private bool IsValidName(string text)
+        {
+            if(string.IsNullOrWhiteSpace(text)) return false;
+            foreach(char ch in text)
+                if(!(char.IsLetterOrDigit(ch) || IsAcceptableSymbol(ch))) return false;
+            return true;
         }
 
         private sealed class SimpleCommand : ICommand

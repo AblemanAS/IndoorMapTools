@@ -107,8 +107,8 @@ namespace IndoorMapTools.View.UserControls
 
         private static void OnIconImageSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            if(!(d is LandmarkElement instance && e.NewValue is ImageSource source)) return;
-            instance.icon.Source = source;
+            if(!(d is LandmarkElement instance)) return;
+            instance.icon.Source = e.NewValue as ImageSource;
         }
 
         [Bindable(true)]
@@ -292,7 +292,11 @@ namespace IndoorMapTools.View.UserControls
 
         public void UpdatePolygonGeometry(IEnumerable<Point> points, double scale)
         {
-            if(points == null) return;
+            if(points == null)
+            {
+                polygon.Points = new PointCollection();
+                return;
+            }
             var pointsList = new List<Point>();
             foreach(Point curPoint in points)
                 pointsList.Add(new Point(curPoint.X * scale, curPoint.Y * scale));

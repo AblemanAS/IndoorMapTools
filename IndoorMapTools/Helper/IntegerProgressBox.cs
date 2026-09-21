@@ -17,6 +17,7 @@ limitations under the License.
 ********************************************************************************/
 
 using System;
+using System.Threading;
 
 namespace IndoorMapTools.Helper
 {
@@ -32,7 +33,6 @@ namespace IndoorMapTools.Helper
         private readonly Action<int> onProgressChanged;
         private readonly object lockObject = new(); // 쓰레드 세이프를 위한 락 오브젝트
         private readonly int total;
-        private int currentProgress; // 현재 진행률
         private int lastProgressPercentage; // 최근 진행률
 
         /// <summary>
@@ -41,6 +41,7 @@ namespace IndoorMapTools.Helper
         /// <param name="onProgressChanged">진행률이 변경될 때 호출될 액션</param>
         public IntegerProgressBox(int total, Action<int> onProgressChanged)
         {
+            if(total <= 0) throw new ArgumentOutOfRangeException(nameof(total));
             this.total = total;
             this.onProgressChanged = onProgressChanged;
             lastProgressPercentage = 0;
@@ -59,7 +60,7 @@ namespace IndoorMapTools.Helper
         {
             lock(lockObject)
             {
-                lastProgressPercentage = currentProgress = 0;
+                lastProgressPercentage = 0;
             }
         }
 
@@ -69,22 +70,20 @@ namespace IndoorMapTools.Helper
         /// <param name="progress">보고할 진행률 값</param>
         public void Report(int progress)
         {
-            bool progressChanged = false;
-            int currentProgressPercentage;
+            int boundedProgress = Math.Max(0, Math.Min(progress, total));
+            int currentProgressPercentage = total == 100
+                ? boundedProgress : (int)(100L * boundedProgress / total);
+            // Pixel loops often repeat the same percentage; avoid locking for these reports.
+            if(currentProgressPercentage <= Volatile.Read(ref lastProgressPercentage)) return;
 
             lock(lockObject)
             {
-                currentProgress = progress;
-                currentProgressPercentage = 100 * currentProgress / total;
-                if(currentProgressPercentage > lastProgressPercentage)
-                {
-                    lastProgressPercentage = currentProgressPercentage;
-                    progressChanged = true;
-                }
+                if(currentProgressPercentage <= lastProgressPercentage) return;
+                Volatile.Write(ref lastProgressPercentage, currentProgressPercentage);
             }
 
-            // 진행률이 변경되었을 때만 액션 호출
-            if(progressChanged) onProgressChanged?.Invoke(currentProgress);
+            // Callbacks stay outside the lock; UI consumers filter out-of-order reports.
+            onProgressChanged?.Invoke(currentProgressPercentage);
         }
     }
 }

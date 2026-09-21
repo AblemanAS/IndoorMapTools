@@ -20,6 +20,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Threading;
+using System.Windows.Threading;
+using IndoorMapTools.Helper;
 
 namespace IndoorMapTools.Services.Presentation
 {
@@ -43,10 +46,18 @@ namespace IndoorMapTools.Services.Presentation
 
         /// <summary> 최근 태스크 작업 시간 </summary>
         public long EllapsedMilliseconds => stopwatch.ElapsedMilliseconds;
+        public long WorkerElapsedMilliseconds { get; private set; }
+        public long CompletionElapsedMilliseconds { get; private set; }
+        public new bool IsBusy => runActive || base.IsBusy;
 
         private DoWorkEventHandler currentHandler;                      // 주 작업 핸들러
-        private RunWorkerCompletedEventHandler currentCompletedHandler; // 추가 작업 핸들러
+        private Action currentCompletion;
         private readonly Stopwatch stopwatch = new Stopwatch();         // 작업 시간 측정을 위한 스톱워치
+        private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+        private readonly object progressGate = new();
+        private volatile object runToken;
+        private volatile bool runActive;
+        private bool acceptingProgress;
 
         public BackgroundService()
         {
@@ -55,6 +66,8 @@ namespace IndoorMapTools.Services.Presentation
             // 주 작업 배정
             ProgressChanged += (sender, e) =>
             {
+                if(!ReferenceEquals(e.UserState, runToken) || runToken == null) return;
+                if(e.ProgressPercentage < ProgressPercentage) return;
                 ProgressPercentage = e.ProgressPercentage;
                 ProgressIndeterminated = false;
             };
@@ -62,15 +75,24 @@ namespace IndoorMapTools.Services.Presentation
             // 후속 작업 배정
             RunWorkerCompleted += (sender, e) =>
             {
-                stopwatch.Stop();
-                Debug.WriteLine($"Background Task [{TaskName}] Time Lapse : {stopwatch.ElapsedMilliseconds}ms");
-
-                LastError = e.Error;
-                OnPropertyChanged(nameof(IsBusy));
-                ProgressIndeterminated = false;
-                ProgressPercentage = 0;
-                TaskName = "";
-
+                var completionWatch = Stopwatch.StartNew();
+                Exception error = e.Error;
+                try
+                {
+                    if(error == null && !e.Cancelled)
+                        currentCompletion?.Invoke();
+                }
+                catch(Exception ex) { error = ex; }
+                finally
+                {
+                    completionWatch.Stop();
+                    CompletionElapsedMilliseconds = completionWatch.ElapsedMilliseconds;
+                    stopwatch.Stop();
+                    Debug.WriteLine($"Background Task [{TaskName}] Total: {EllapsedMilliseconds}ms, Worker: {WorkerElapsedMilliseconds}ms, UI completion: {CompletionElapsedMilliseconds}ms");
+                    ReleaseTasks();
+                    try { LastError = error; }
+                    finally { ResetState(); }
+                }
             };
         }
 
@@ -80,7 +102,9 @@ namespace IndoorMapTools.Services.Presentation
         /// </summary>
         /// <param name="execute">실행할 작업</param>
         /// <param name="taskName">태스크 이름</param>
-        public void Run(Action execute, string taskName = "") => Run(execute, null, taskName);
+        public bool Run(Action execute, string taskName = "") => Run(execute, null, taskName);
+
+        public bool Run(Action<IProgress<int>> execute, string taskName = "") => Run(execute, null, taskName);
 
         /// <summary>
         /// 주어진 작업 및 추가 작업을 이 객체의 작업으로 지정하여 
@@ -89,38 +113,65 @@ namespace IndoorMapTools.Services.Presentation
         /// <param name="execute">실행할 작업</param>
         /// <param name="executeOnCompleted">작업 완료 시 실행할 후속 작업 (UI 쓰레드에서 실행)</param>
         /// <param name="taskName">태스크 이름</param>
-        public void Run(Action execute, Action executeOnCompleted, string taskName = "")
-        {
-            ClearTasks();
-            LastError = null;
+        public bool Run(Action execute, Action executeOnCompleted, string taskName = "")
+            => Run(execute == null ? null : new Action<IProgress<int>>(_ => execute()), executeOnCompleted, taskName);
 
-            if(execute == null) return;
+        public bool Run(Action<IProgress<int>> execute, Action executeOnCompleted, string taskName = "")
+        {
+            dispatcher.VerifyAccess();
+            if(IsBusy || execute == null) return false;
+
+            runActive = true;
+            var token = new object();
+            lock(progressGate)
+            {
+                runToken = token;
+                acceptingProgress = true;
+            }
+            // The reporter belongs to this run; retained reporters cannot affect later work.
+            var progress = new IntegerProgressBox(value =>
+            {
+                lock(progressGate)
+                {
+                    if(acceptingProgress && ReferenceEquals(runToken, token))
+                        base.ReportProgress(value, token);
+                }
+            });
             currentHandler = (sender, e) =>
             {
-                execute();
-                //try { execute(); }
-                //catch (Exception ex)
-                //{ MessageBox.Show($"{taskName}\n {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Warning); }
+                var workerWatch = Stopwatch.StartNew();
+                try { execute(progress); }
+                finally
+                {
+                    workerWatch.Stop();
+                    WorkerElapsedMilliseconds = workerWatch.ElapsedMilliseconds;
+                    lock(progressGate) acceptingProgress = false;
+                }
             };
             DoWork += currentHandler;
-
-            if(executeOnCompleted != null)
+            currentCompletion = executeOnCompleted;
+            var previousContext = SynchronizationContext.Current;
+            try
             {
-                currentCompletedHandler = (sender, e) =>
-                {
-                    if(e.Error == null && !e.Cancelled)
-                        executeOnCompleted();
-                };
-                RunWorkerCompleted += currentCompletedHandler;
+                LastError = null;
+                TaskName = taskName;
+                ProgressPercentage = 0;
+                ProgressIndeterminated = true;
+                WorkerElapsedMilliseconds = CompletionElapsedMilliseconds = 0;
+                stopwatch.Restart();
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+                RunWorkerAsync();
             }
-
-            TaskName = taskName;
-            ProgressIndeterminated = true;
-
-            stopwatch.Start(); // 시간측정 시작
-
-            RunWorkerAsync();
+            catch
+            {
+                stopwatch.Stop();
+                ReleaseTasks();
+                ResetState();
+                throw;
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(previousContext); }
             OnPropertyChanged(nameof(IsBusy));
+            return true;
         }
 
         /// <summary>
@@ -128,8 +179,30 @@ namespace IndoorMapTools.Services.Presentation
         /// </summary>
         public void ClearTasks()
         {
+            dispatcher.VerifyAccess();
+            if(IsBusy) throw new InvalidOperationException("Cannot clear an active background task.");
+            ReleaseTasks();
+        }
+
+        private void ReleaseTasks()
+        {
+            lock(progressGate)
+            {
+                acceptingProgress = false;
+                runToken = null;
+            }
             if(currentHandler != null) DoWork -= currentHandler;
-            if(currentCompletedHandler != null) RunWorkerCompleted -= currentCompletedHandler;
+            currentHandler = null;
+            currentCompletion = null;
+        }
+
+        private void ResetState()
+        {
+            ProgressIndeterminated = false;
+            ProgressPercentage = 0;
+            TaskName = "";
+            runActive = false;
+            OnPropertyChanged(nameof(IsBusy));
         }
     }
 }

@@ -64,7 +64,7 @@ namespace IndoorMapTools.ViewModel
 
         public MainWindowVM(GlobalMapVM gvm, IndoorMapVM ivm, ExportProjectVM evm, FloorListItemVM fvm, AnalysisFormVM avm,
                             BackgroundService bgSvc, LocalizationService strSvc, 
-                            IProjectPersistenceService projectIOSvc, IMPJImportService impjImportSvc)
+                            IProjectPersistenceService projectIOSvc, IMPJImportService impjImportSvc, IMessageService msgSvc)
         {
             Gvm = gvm; Ivm = ivm; Evm = evm; Fvm = fvm; Avm = avm;
             this.bgSvc = bgSvc;
@@ -73,10 +73,18 @@ namespace IndoorMapTools.ViewModel
             this.impjImportSvc = impjImportSvc;
 
             bgSvc.PropertyChanged += (sender, e) => 
-            { if(!string.IsNullOrEmpty(e.PropertyName)) OnPropertyChanged(e.PropertyName); };
+            {
+                if(!string.IsNullOrEmpty(e.PropertyName)) OnPropertyChanged(e.PropertyName);
+                if(e.PropertyName == nameof(BackgroundService.LastError) && bgSvc.LastError != null)
+                    msgSvc.ShowError(bgSvc.LastError.GetBaseException().Message);
+            };
 
             strSvc.PropertyChanged += (sender, e) =>
-            { if(!string.IsNullOrEmpty(e.PropertyName)) OnPropertyChanged(e.PropertyName); };
+            {
+                if(!string.IsNullOrEmpty(e.PropertyName))
+                    OnPropertyChanged(e.PropertyName == nameof(LocalizationService.Culture)
+                        ? nameof(CurrentCulture) : e.PropertyName);
+            };
 
             Ivm.PropertyChanged += (sender, e) => // IVM의 모델 변경 감시 -> 자신의 층선택을 동기화
             {
@@ -154,16 +162,23 @@ namespace IndoorMapTools.ViewModel
 
         [RelayCommand] private void LoadProject(string filePath)
         {
-            Action loadBehavior = Path.GetExtension(filePath) switch
+            Func<IProgress<int>, Project> loadBehavior = Path.GetExtension(filePath) switch
             {
-                ".impj" => () => Model = impjImportSvc.Import(filePath, bgSvc.ReportProgress),
-                ".imtproj" => () => Model = projectIOSvc.LoadProject(filePath),
-                ".kmtproj" => () => Model = projectIOSvc.LoadProject(filePath), // 호환성
+                ".impj" => progress => impjImportSvc.Import(filePath, progress.Report),
+                ".imtproj" => _ => projectIOSvc.LoadProject(filePath),
+                ".kmtproj" => _ => projectIOSvc.LoadProject(filePath), // 호환성
                 _ => null
             };
 
             if(loadBehavior == null) return;
-            bgSvc.Run(loadBehavior, strSvc["LoadProjectStatusDesc"]);
+            Project loadedProject = null;
+            bgSvc.Run(
+                progress => loadedProject = loadBehavior(progress),
+                () =>
+                {
+                    try { Model = loadedProject; }
+                    finally { loadedProject = null; }
+                }, strSvc["LoadProjectStatusDesc"]);
         }
 
         [RelayCommand] private void SaveProject(string filePath)

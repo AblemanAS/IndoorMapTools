@@ -123,8 +123,7 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
 
             return resultProject;
             }
-            catch(Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Warning); return null; }
-            finally { Directory.Delete(tempDirectory, true); }
+            finally { if(Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, true); }
         }
 
 

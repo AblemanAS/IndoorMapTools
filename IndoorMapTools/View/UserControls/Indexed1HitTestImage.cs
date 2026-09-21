@@ -58,8 +58,14 @@ namespace IndoorMapTools.View.UserControls
         {
             if(Source is BitmapSource source && pixelDataCache != null)
             {
-                var x = (int)(hitTestParameters.HitPoint.X / ActualWidth * source.PixelWidth);
-                var y = (int)(hitTestParameters.HitPoint.Y / ActualHeight * source.PixelHeight);
+                var point = hitTestParameters.HitPoint;
+                double width = ActualWidth, height = ActualHeight;
+                if(!(width > 0 && height > 0) || double.IsInfinity(width) || double.IsInfinity(height) ||
+                    !(point.X >= 0 && point.X <= width && point.Y >= 0 && point.Y <= height)) return null;
+
+                // WPF includes the right and bottom edges in its hit-test bounds.
+                var x = Math.Min((int)(point.X / width * source.PixelWidth), source.PixelWidth - 1);
+                var y = Math.Min((int)(point.Y / height * source.PixelHeight), source.PixelHeight - 1);
 
                 // 픽셀값이 0일 경우 null 반환
                 if(((pixelDataCache[y * stride + (x / 8)] >> (7 - (x % 8))) & 1) == 0) return null;

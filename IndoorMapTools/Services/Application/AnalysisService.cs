@@ -54,6 +54,8 @@ namespace IndoorMapTools.Services.Application
             // OGM 비트맵 메모리 해제
             foreach(var kvp in ogmSegments) foreach(var bmp in kvp.Value) bmp.Dispose();
 
+            if(progressCb != null) progBox = new(progressCb);
+
             /********************** 2) Landmark - Reachable Area Coupling **********************/
             // 각 층별 Transform Matrix 캐시
             Dictionary<Floor, Matrix> transformers = new();

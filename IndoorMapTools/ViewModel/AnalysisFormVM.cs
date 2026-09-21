@@ -209,10 +209,10 @@ namespace IndoorMapTools.ViewModel
             Dictionary<Floor, double[]> pendingAreaPivots = null;
             Dictionary<Area, Point> pendingAreaPseudoCenter = null;
 
-            bgSvc.Run(() =>
+            bgSvc.Run(progress =>
             {
                 var result = AnalysisService.AnalyzeReachability(building, fgaSolver, resolution,
-                    conservative, directed, bgSvc.ReportProgress);
+                    conservative, directed, p => progress.Report(p * 95 / 100));
                 var intraGroupEdges = BuildIntraGroupEdges(result, building);
                 var graphEdges = BuildGraphEdges(result.ReachableClusters);
 
@@ -260,6 +260,7 @@ namespace IndoorMapTools.ViewModel
                 pendingGraphEdges = graphEdges;
                 pendingAreaPivots = areaPivots;
                 pendingAreaPseudoCenter = areaPseudoCenter;
+                progress.Report(100);
             }, () =>
             {
                 try
@@ -275,7 +276,7 @@ namespace IndoorMapTools.ViewModel
                 }
                 finally
                 {
-                    // BackgroundService retains its delegates until the next Run.
+                    // Release temporary references after publication or generation rejection.
                     pendingResult = null;
                     pendingIntraGroupEdges = null;
                     pendingGraphEdges = null;

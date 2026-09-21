@@ -26,7 +26,6 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
@@ -45,24 +44,16 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         {
             string tempDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
 
-            int maximumProgress = context.Building.Floors.Count * 20 + 4;
-            int currentProgress = 0;
-
-            var progBox = new IntegerProgressBox((p) => progressCb?.Invoke(p));
+            int maximumProgress = checked(context.Building.Floors.Count * 20 + 4);
+            var progBox = new CumulativeProgressBox(maximumProgress, p => progressCb?.Invoke(p));
             var transformerCache = new Dictionary<Floor, Matrix>();
-
-            int ReportStep()
-            {
-                int progress = Interlocked.Increment(ref currentProgress);
-                return 100 * progress / maximumProgress;
-            }
 
             // 각 층별 Transform Matrix 캐시
             foreach(var floor in context.Building.Floors)
                 floor.Reachable.Dispatcher.Invoke(() =>
                     transformerCache[floor] = CoordTransformAlgorithms.CalculateTransformer(floor.Reachable.PixelWidth,
                     floor.Reachable.PixelHeight, floor.MapImageRotation, 1 / floor.MapImagePPM));
-            progBox.Report(ReportStep());
+            progBox.Report(1);
 
             try
             {
@@ -72,19 +63,26 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
                 var buildingTask = Task.Run(() => // Building 데이터
                 {
                     File.WriteAllText(Path.Combine(tempDirectory, IMPJDefinitions.META_ATTR_FILE_NAME), SerializeBuildingAttr(context.Building, context.CRS));
-                    progBox.Report(ReportStep());
+                    progBox.Report(1);
                 });
 
                 var landmarksTask = Task.Run(() => // Landmarks 데이터
                 {
                     File.WriteAllText(Path.Combine(tempDirectory, IMPJDefinitions.LANDMARKS_ATTR_FILE_NAME),
                         SerializeLandmarkGroupsAttr(context.Building.LandmarkGroups, transformerCache));
-                    progBox.Report(ReportStep());
+                    progBox.Report(1);
                 });
 
-                Parallel.ForEach(context.Building.Floors, floor => // Floor 데이터
+                var floorsTask = Task.Run(() => Parallel.ForEach(context.Building.Floors, floor => // Floor 데이터
                 {
-                    var progBoxfloor = new IntegerProgressBox((p) => progBox.Report(ReportStep()));
+                    int completedStage = 0;
+                    // Each floor reports synchronously; skipped stages count as completed work.
+                    var progBoxfloor = new IntegerProgressBox(stage =>
+                    {
+                        int delta = stage - completedStage;
+                        completedStage = stage;
+                        progBox.Report(delta);
+                    });
 
                     string currentFloorDirectory = Path.Combine(tempDirectory, floor.Name);
                     Directory.CreateDirectory(currentFloorDirectory);
@@ -97,26 +95,25 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
                         includedPolygons[i] = new PointCollection(floor.Landmarks[i].Outline);
                     progBoxfloor.Report(2);
 
-                    var ogm = ReachableAlgorithms.BuildOGMfromReachable(floor.Reachable, floor.MapImageRotation,
+                    using var ogm = ReachableAlgorithms.BuildOGMfromReachable(floor.Reachable, floor.MapImageRotation,
                         1.0 / context.ReachableResolution / floor.MapImagePPM, context.ConservativeCellValidation,
-                        floor.Landmarks.Select(lm => lm.Outline), new Progress<int>(p => progBoxfloor.Report(p * 18 / 100 + 2)));
+                        floor.Landmarks.Select(lm => lm.Outline), new IntegerProgressBox(p => progBoxfloor.Report(p * 16 / 100 + 2)));
 
                     ogm.Save(Path.Combine(currentFloorDirectory, IMPJDefinitions.FLOOR_OGM_FILE_NAME), ImageFormat.Png);
-                    ogm.Dispose();
-                    progBox.Report(19);
+                    progBoxfloor.Report(19);
                     File.WriteAllText(Path.Combine(currentFloorDirectory, IMPJDefinitions.FLOOR_ATTR_FILE_NAME), SerializeFloorAttr(floor, context.ReachableResolution, context.CRS));
-                    progBox.Report(20);
-                });
+                    progBoxfloor.Report(20);
+                }));
 
-                Task.WaitAll(buildingTask, landmarksTask);
+                // Observe every branch before cleaning up their shared temporary directory.
+                Task.WaitAll(buildingTask, landmarksTask, floorsTask);
 
                 ZipFile.CreateFromDirectory(tempDirectory, filePath);
-                progBox.Report(ReportStep());
+                progBox.Report(1);
             }
-            catch(Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Warning); }
             finally
             {
-                Directory.Delete(tempDirectory, true);
+                if(Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, true);
             }
         }
 

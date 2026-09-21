@@ -83,7 +83,10 @@ namespace IndoorMapTools.ViewModel
         }
 
         [RelayCommand(CanExecute = nameof(IsLayoutValid))] private void ExportProject(string filePath)
-            => backgroundWorker.Run(() => impjExSvc.Export(Model, filePath, backgroundWorker.ReportProgress), 
+        {
+            var projectToExport = Model;
+            backgroundWorker.Run(progress => impjExSvc.Export(projectToExport, filePath, progress.Report),
                 strSvc["ExportProjectStatusDesc"]);
+        }
     }
 }

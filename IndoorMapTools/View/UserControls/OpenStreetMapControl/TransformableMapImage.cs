@@ -200,10 +200,18 @@ namespace IndoorMapTools.OpenStreetMapControl
 
             // 렌더링 리소스 유효성 검사
             double ppm = PixelPerMeter;
-            if(isPositionRectValid || Source == null || !IsValidPositiveDouble(ppm)) return;
+            if(isPositionRectValid || Source == null || !IsValidPositiveDouble(ppm))
+            {
+                UnsubscribeRendering();
+                return;
+            }
             double imageWidth = ((BitmapSource)Source).PixelWidth;
             double imageHeight = ((BitmapSource)Source).PixelHeight;
-            if(!IsValidPositiveDouble(imageWidth) || !IsValidPositiveDouble(imageHeight)) return;
+            if(!IsValidPositiveDouble(imageWidth) || !IsValidPositiveDouble(imageHeight))
+            {
+                UnsubscribeRendering();
+                return;
+            }
 
             UnsubscribeRendering(); // 렌더링 구독해제
             isPositionRectValid = true; // PositionRect 유효화

@@ -39,6 +39,7 @@ namespace IndoorMapTools.Helper
         /// <param name="onProgressChanged">백분율 진행률 변화 시 콜백</param>
         public CumulativeProgressBox(int total, Action<int> onProgressChanged)
         {
+            if(total <= 0) throw new ArgumentOutOfRangeException(nameof(total));
             this.total = total;
             this.onProgressChanged = onProgressChanged;
             lastProgressPercentage = 0;
@@ -61,13 +62,14 @@ namespace IndoorMapTools.Helper
         /// <param name="progress">누적할 진행률 값</param>
         public void Report(int cumulativeDelta)
         {
+            if(cumulativeDelta < 0) throw new ArgumentOutOfRangeException(nameof(cumulativeDelta));
             bool progressChanged = false;
             int currentProgressPercentage;
 
             lock(lockObject)
             {
-                currentProgress += cumulativeDelta;
-                currentProgressPercentage = 100 * currentProgress / total;
+                currentProgress = (int)Math.Min(total, (long)currentProgress + cumulativeDelta);
+                currentProgressPercentage = (int)(100L * currentProgress / total);
                 if(currentProgressPercentage > lastProgressPercentage)
                 {
                     lastProgressPercentage = currentProgressPercentage;

@@ -99,7 +99,30 @@ namespace IndoorMapTools.View.UserControls
             dragBox = new DragBoxSupport();
             dragBox.SizeChanged += OnDragBox;
 
-            Loaded += (sender, e) => ((Grid)VisualTreeHelper.GetChild(VisualTreeHelper.GetChild(GetVisualChild(0), 0), 0)).Children.Add(dragBox);
+            Loaded += (sender, e) => AttachDragBox();
+        }
+
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            AttachDragBox();
+        }
+
+        private void AttachDragBox()
+        {
+            if(dragBox == null) return;
+            DependencyObject parent = this;
+            for(int i = 0; i < 3; i++)
+            {
+                if(i > 0 && parent is FrameworkElement element) element.ApplyTemplate();
+                if(VisualTreeHelper.GetChildrenCount(parent) == 0) return;
+                parent = VisualTreeHelper.GetChild(parent, 0);
+            }
+            if(parent is not Grid target) return;
+            var previous = VisualTreeHelper.GetParent(dragBox);
+            if(ReferenceEquals(previous, target)) return;
+            if(previous is Panel previousPanel) previousPanel.Children.Remove(dragBox);
+            target.Children.Add(dragBox);
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -127,6 +150,11 @@ namespace IndoorMapTools.View.UserControls
             foreach(var curItem in Items)
             {
                 var curContainer = (EnhancedListViewItem)ItemContainerGenerator.ContainerFromItem(curItem);
+                if(curContainer == null)
+                {
+                    if(SelectedItems.Contains(curItem)) SelectedItems.Remove(curItem);
+                    continue;
+                }
                 double top = curContainer.TranslatePoint(new Point(0, 0), this).Y;
                 double bottom = top + curContainer.ActualHeight;
                 curContainer.IsSelected = !(bottom < rect.Top || top > rect.Bottom);
