@@ -104,15 +104,21 @@ namespace IndoorMapTools.Algorithm
             Int32Rect dirty;
 
             reachable.Lock();
-            unsafe
+            try
             {
-                dirty = FloodFill(grayArray, (byte*)reachable.BackBuffer.ToPointer(),
-                    reachable.PixelWidth, reachable.PixelHeight, reachable.BackBufferStride,
-                    bitSet, ((int)targetInImage.X, (int)targetInImage.Y));
-            }
+                unsafe
+                {
+                    dirty = FloodFill(grayArray, (byte*)reachable.BackBuffer.ToPointer(),
+                        reachable.PixelWidth, reachable.PixelHeight, reachable.BackBufferStride,
+                        bitSet, ((int)targetInImage.X, (int)targetInImage.Y));
+                }
 
-            if(!dirty.IsEmpty) reachable.AddDirtyRect(dirty);
-            reachable.Unlock();
+                if(!dirty.IsEmpty) reachable.AddDirtyRect(dirty);
+            }
+            finally
+            {
+                reachable.Unlock();
+            }
         }
 
 
@@ -703,73 +709,85 @@ namespace IndoorMapTools.Algorithm
             int imageWidth = reachable.PixelWidth;
             int imageHeight = reachable.PixelHeight;
 
-            // 범위 Top, Left, Bottom, Right 좌표 얻고, 이미지 범위 내로 좌표 제한
-            int left = Math.Max((int)Math.Round(targetRegion.Left), 0);
-            int top = Math.Max((int)Math.Round(targetRegion.Top), 0);
-            int right = Math.Min((int)Math.Round(targetRegion.Right), imageWidth - 1);
-            int bottom = Math.Min((int)Math.Round(targetRegion.Bottom), imageHeight - 1);
+            // Select pixel centers in [Left, Right) x [Top, Bottom), clipped before integer conversion.
+            double leftEdge = Math.Max(targetRegion.Left, 0);
+            double topEdge = Math.Max(targetRegion.Top, 0);
+            double rightEdge = Math.Min(targetRegion.Right, imageWidth);
+            double bottomEdge = Math.Min(targetRegion.Bottom, imageHeight);
+            if(!(leftEdge < rightEdge && topEdge < bottomEdge)) return;
+
+            int left = (int)Math.Ceiling(leftEdge - 0.5);
+            int top = (int)Math.Ceiling(topEdge - 0.5);
+            int right = (int)Math.Ceiling(rightEdge - 0.5) - 1;
+            int bottom = (int)Math.Ceiling(bottomEdge - 0.5) - 1;
+            if(left > right || top > bottom) return;
 
             reachable.Lock();
-
-            unsafe
+            try
             {
-                byte* basePtr = (byte*)reachable.BackBuffer.ToPointer();
-                int stride = reachable.BackBufferStride;
-
-                // Offset, Mask 계산
-                int leftOffset = (left / 8);
-                int rightOffset = (right / 8);
-                byte leftMask = (byte)(0b_1111_1111 >> (left % 8));
-                byte rightMask = (byte)(0b_1111_1111 << ((7 - right % 8)));
-
-                // 시작 바이트 오프셋 = 끝 바이트 오프셋일 경우
-                if(leftOffset == rightOffset)
+                unsafe
                 {
-                    byte batchValue = (byte)(leftMask & rightMask);
-                    if(bitSet) // Set일 경우
+                    byte* basePtr = (byte*)reachable.BackBuffer.ToPointer();
+                    int stride = reachable.BackBufferStride;
+
+                    // Offset, Mask 계산
+                    int leftOffset = (left / 8);
+                    int rightOffset = (right / 8);
+                    byte leftMask = (byte)(0b_1111_1111 >> (left % 8));
+                    byte rightMask = (byte)(0b_1111_1111 << ((7 - right % 8)));
+
+                    // 시작 바이트 오프셋 = 끝 바이트 오프셋일 경우
+                    if(leftOffset == rightOffset)
                     {
-                        for(int y = top; y <= bottom; y++)
-                            basePtr[y * stride + leftOffset] |= batchValue;
-                    }
-                    else // Clear일 경우
-                    {
-                        batchValue = (byte)~batchValue; // 마스크 뒤집기
-                        for(int y = top; y <= bottom; y++)
-                            basePtr[y * stride + leftOffset] &= batchValue;
-                    }
-                }
-                else // 그 외의 경우
-                {
-                    if(bitSet) // Set일 경우
-                    {
-                        for(int y = top; y <= bottom; y++)
+                        byte batchValue = (byte)(leftMask & rightMask);
+                        if(bitSet) // Set일 경우
                         {
-                            int rowOffset = y * stride;
-                            basePtr[rowOffset + leftOffset] |= leftMask; // 시작 바이트
-                            for(int xBytePos = leftOffset + 1; xBytePos < rightOffset; xBytePos++)
-                                basePtr[rowOffset + xBytePos] = 0b_1111_1111;
-                            basePtr[rowOffset + rightOffset] |= rightMask; // 끝 바이트
+                            for(int y = top; y <= bottom; y++)
+                                basePtr[y * stride + leftOffset] |= batchValue;
+                        }
+                        else // Clear일 경우
+                        {
+                            batchValue = (byte)~batchValue; // 마스크 뒤집기
+                            for(int y = top; y <= bottom; y++)
+                                basePtr[y * stride + leftOffset] &= batchValue;
                         }
                     }
-                    else // Clear일 경우
+                    else // 그 외의 경우
                     {
-                        leftMask = (byte)~leftMask; rightMask = (byte)~rightMask; // 마스크 뒤집기
-
-                        for(int y = top; y <= bottom; y++)
+                        if(bitSet) // Set일 경우
                         {
-                            int rowOffset = y * stride;
-                            basePtr[rowOffset + leftOffset] &= leftMask; // 시작 바이트
-                            for(int xBytePos = leftOffset + 1; xBytePos < rightOffset; xBytePos++)
-                                basePtr[rowOffset + xBytePos] = 0b_0000_0000;
-                            basePtr[rowOffset + rightOffset] &= rightMask; // 끝 바이트
+                            for(int y = top; y <= bottom; y++)
+                            {
+                                int rowOffset = y * stride;
+                                basePtr[rowOffset + leftOffset] |= leftMask; // 시작 바이트
+                                for(int xBytePos = leftOffset + 1; xBytePos < rightOffset; xBytePos++)
+                                    basePtr[rowOffset + xBytePos] = 0b_1111_1111;
+                                basePtr[rowOffset + rightOffset] |= rightMask; // 끝 바이트
+                            }
+                        }
+                        else // Clear일 경우
+                        {
+                            leftMask = (byte)~leftMask; rightMask = (byte)~rightMask; // 마스크 뒤집기
+
+                            for(int y = top; y <= bottom; y++)
+                            {
+                                int rowOffset = y * stride;
+                                basePtr[rowOffset + leftOffset] &= leftMask; // 시작 바이트
+                                for(int xBytePos = leftOffset + 1; xBytePos < rightOffset; xBytePos++)
+                                    basePtr[rowOffset + xBytePos] = 0b_0000_0000;
+                                basePtr[rowOffset + rightOffset] &= rightMask; // 끝 바이트
+                            }
                         }
                     }
                 }
+
+                // Reachable 이미지에 갱신
+                reachable.AddDirtyRect(new Int32Rect(left, top, (right - left + 1), (bottom - top + 1)));
             }
-
-            // Reachable 이미지에 갱신
-            reachable.AddDirtyRect(new Int32Rect(left, top, (right - left + 1), (bottom - top + 1)));
-            reachable.Unlock();
+            finally
+            {
+                reachable.Unlock();
+            }
         }
 
 
@@ -803,155 +821,163 @@ namespace IndoorMapTools.Algorithm
 
             try
             {
-                var timer = new Stopwatch();
-                timer.Start();
-
-                // 원본 Reachable 비트맵 추출
-                WriteableBitmap frozenReachable = null;
-                reachable.Dispatcher.Invoke(() => frozenReachable = (WriteableBitmap)reachable.GetAsFrozen());
-                originalBitmap = ToBitmapFrom1bpp(frozenReachable);
-                progressCb?.Report(10);
-
-                timer.Stop();
-                //Console.WriteLine($"ToBitmap : {timer.ElapsedMilliseconds}");
-                timer.Reset();
-                timer.Start();
-
-                // 랜드마크 그리기
-                using(var g = System.Drawing.Graphics.FromImage(originalBitmap))
+                try
                 {
-                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    var timer = new Stopwatch();
+                    timer.Start();
 
+                    // 원본 Reachable 비트맵 추출
+                    WriteableBitmap frozenReachable = null;
+                    reachable.Dispatcher.Invoke(() => frozenReachable = (WriteableBitmap)reachable.GetAsFrozen());
+                    originalBitmap = ToBitmapFrom1bpp(frozenReachable);
+                    progressCb?.Report(10);
+
+                    timer.Stop();
+                    //Console.WriteLine($"ToBitmap : {timer.ElapsedMilliseconds}");
+                    timer.Reset();
+                    timer.Start();
+
+                    // 랜드마크 그리기
+                    using(var g = System.Drawing.Graphics.FromImage(originalBitmap))
+                    {
+                        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                        g.PixelOffsetMode = PixelOffsetMode.Half;
+
+                        foreach(var polygon in includedPolygons)
+                        {
+                            var polygonF = new List<System.Drawing.PointF>();
+                            foreach(Point curPoint in polygon)
+                                polygonF.Add(new System.Drawing.PointF((float)curPoint.X, (float)curPoint.Y));
+                            g.FillPolygon(System.Drawing.Brushes.White, polygonF.ToArray());
+                        }
+                    }
+                    progressCb?.Report(30);
+
+                    timer.Stop();
+                    //Console.WriteLine($"Polygons : {timer.ElapsedMilliseconds}");
+                    timer.Reset();
+                    timer.Start();
+
+                    // 비트맵 회전 및 뒤집기
+                    rotateFlippedBitmap = ImageAlgorithms.GetRotatedBitmap(originalBitmap, rotation, true);
+
+                    timer.Stop();
+                    //Console.WriteLine($"GetRotatedBitmap : {timer.ElapsedMilliseconds}");
+
+                    rotateFlippedBitmap.RotateFlip(System.Drawing.RotateFlipType.RotateNoneFlipY);
+                    progressCb?.Report(35);
+
+                    timer.Reset();
+                    timer.Start();
+
+                    // OGM 기록할 축소 비트맵 생성
+                    int newWidth = Math.Max(1, (int)Math.Ceiling(rotateFlippedBitmap.Width * scale));
+                    int newHeight = Math.Max(1, (int)Math.Ceiling(rotateFlippedBitmap.Height * scale));
+                    scaledBitmap = new Bitmap(newWidth, newHeight, System.Drawing.Imaging.PixelFormat.Format1bppIndexed);
+                    scaledBitmap.SetResolution(96, 96);
+
+                    // 축소 비트맵 비트 락
+                    bitmapData = scaledBitmap.LockBits(new System.Drawing.Rectangle(0, 0, newWidth, newHeight),
+                        ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format1bppIndexed);
+
+                    int bitmapStride = bitmapData.Stride;
+                    byte[] pixels = new byte[bitmapStride * newHeight];
+                    int lastProgress = 40;
+
+                    if(conservative) // 보수적 메카니즘
+                    {
+                        for(int i = 0; i < pixels.Length; i++) pixels[i] = 255;
+                        progressCb?.Report(40);
+                        for(int x = 0; x < rotateFlippedBitmap.Width; x++)
+                        {
+                            for(int y = 0; y < rotateFlippedBitmap.Height; y++)
+                            {
+                                //Console.WriteLine($"{x}, {y} : {rotateFlippedBitmap.GetPixel(x, y)}");
+                                if(rotateFlippedBitmap.GetPixel(x, y).A == 0)
+                                {
+                                    int targetYPos = (int)((y + 0.5) * scale);
+                                    if(targetYPos < 0 || targetYPos >= newHeight) continue;
+                                    int targetXPos = (int)((x + 0.5) * scale);
+                                    if(targetXPos < 0 || targetXPos >= newWidth) continue;
+                                    pixels[targetYPos * bitmapStride + targetXPos / 8] &= (byte)~(0x80 >> (targetXPos % 8));
+                                }
+                            }
+
+                            var currentProgress = x * 60 / rotateFlippedBitmap.Width + 40;
+                            if(currentProgress > lastProgress)
+                                progressCb?.Report(lastProgress = currentProgress);
+                        }
+                    }
+                    else // 수용적 메카니즘
+                    {
+                        progressCb?.Report(40);
+                        for(int x = 0; x < rotateFlippedBitmap.Width; x++)
+                        {
+                            for(int y = 0; y < rotateFlippedBitmap.Height; y++)
+                            {
+                                if(rotateFlippedBitmap.GetPixel(x, y).A != 0)
+                                {
+                                    int targetYPos = (int)((y + 0.5) * scale);
+                                    if(targetYPos < 0 || targetYPos >= newHeight) continue;
+                                    int targetXPos = (int)((x + 0.5) * scale);
+                                    if(targetXPos < 0 || targetXPos >= newWidth) continue;
+                                    pixels[targetYPos * bitmapStride + targetXPos / 8] |= (byte)(0x80 >> (targetXPos % 8));
+                                }
+                            }
+
+                            var currentProgress = x * 60 / rotateFlippedBitmap.Width + 40;
+                            if(currentProgress > lastProgress)
+                            {
+                                lastProgress = currentProgress;
+                                progressCb?.Report(currentProgress);
+                            }
+                        }
+                    }
+
+                    timer.Stop();
+                    //Console.WriteLine($"OGM flag : {timer.ElapsedMilliseconds}");
+
+                    // 랜드마크 중점 OGM 반영
+                    var transformer = CoordTransformAlgorithms.CalculateTransformer(originalBitmap.Width, originalBitmap.Height, rotation, scale);
                     foreach(var polygon in includedPolygons)
                     {
-                        var polygonF = new List<System.Drawing.PointF>();
-                        foreach(Point curPoint in polygon)
-                            polygonF.Add(new System.Drawing.PointF((float)curPoint.X, (float)curPoint.Y));
-                        g.FillPolygon(System.Drawing.Brushes.White, polygonF.ToArray());
+                        // 최종 scaledBitmap에 해당하는 cell의 값을 true로 할당해 주기 위해,
+                        // pixels 배열에 해당하는 위치의 비트를 1로 설정
+                        Point calculatedCenter = CoordTransformAlgorithms.CalculatePolygonCenter(polygon); // Center
+                        Point transformedLoc = transformer.Transform(calculatedCenter);      // Location
+
+                        int targetX = (int)transformedLoc.X;
+                        int targetY = (int)transformedLoc.Y;
+
+                        // 경계 Assert
+                        Debug.Assert(targetX >= 0 && targetX < newWidth && targetY >= 0 && targetY < newHeight,
+                            $"Transformed location out of bounds: {targetX}, {targetY}");
+                        targetX = Math.Max(0, Math.Min(newWidth - 1, targetX));
+                        targetY = Math.Max(0, Math.Min(newHeight - 1, targetY));
+
+                        int byteIndex = targetY * bitmapData.Stride + (targetX / 8);
+                        byte mask = (byte)(0b10000000 >> (targetX % 8));
+                        pixels[byteIndex] |= mask;
                     }
+
+                    Marshal.Copy(pixels, 0, bitmapData.Scan0, pixels.Length);
                 }
-                progressCb?.Report(30);
-
-                timer.Stop();
-                //Console.WriteLine($"Polygons : {timer.ElapsedMilliseconds}");
-                timer.Reset();
-                timer.Start();
-
-                // 비트맵 회전 및 뒤집기
-                rotateFlippedBitmap = ImageAlgorithms.GetRotatedBitmap(originalBitmap, rotation, true);
-
-                timer.Stop();
-                //Console.WriteLine($"GetRotatedBitmap : {timer.ElapsedMilliseconds}");
-                
-                rotateFlippedBitmap.RotateFlip(System.Drawing.RotateFlipType.RotateNoneFlipY);
-                progressCb?.Report(35);
-
-                timer.Reset();
-                timer.Start();
-
-                // OGM 기록할 축소 비트맵 생성
-                int newWidth = Math.Max(1, (int)Math.Ceiling(rotateFlippedBitmap.Width * scale));
-                int newHeight = Math.Max(1, (int)Math.Ceiling(rotateFlippedBitmap.Height * scale));
-                scaledBitmap = new Bitmap(newWidth, newHeight, System.Drawing.Imaging.PixelFormat.Format1bppIndexed);
-                scaledBitmap.SetResolution(96, 96);
-
-                // 축소 비트맵 비트 락
-                bitmapData = scaledBitmap.LockBits(new System.Drawing.Rectangle(0, 0, newWidth, newHeight),
-                    ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format1bppIndexed);
-
-                int bitmapStride = bitmapData.Stride;
-                byte[] pixels = new byte[bitmapStride * newHeight];
-                int lastProgress = 40;
-
-                if(conservative) // 보수적 메카니즘
+                finally
                 {
-                    for(int i = 0; i < pixels.Length; i++) pixels[i] = 255;
-                    progressCb?.Report(40);
-                    for(int x = 0; x < rotateFlippedBitmap.Width; x++)
-                    {
-                        for(int y = 0; y < rotateFlippedBitmap.Height; y++)
-                        {
-                            //Console.WriteLine($"{x}, {y} : {rotateFlippedBitmap.GetPixel(x, y)}");
-                            if(rotateFlippedBitmap.GetPixel(x, y).A == 0)
-                            {
-                                int targetYPos = (int)((y + 0.5) * scale);
-                                if(targetYPos < 0 || targetYPos >= newHeight) continue;
-                                int targetXPos = (int)((x + 0.5) * scale);
-                                if(targetXPos < 0 || targetXPos >= newWidth) continue;
-                                pixels[targetYPos * bitmapStride + targetXPos / 8] &= (byte)~(0x80 >> (targetXPos % 8));
-                            }
-                        }
-
-                        var currentProgress = x * 60 / rotateFlippedBitmap.Width + 40;
-                        if(currentProgress > lastProgress)
-                            progressCb?.Report(lastProgress = currentProgress);
-                    }
-                }
-                else // 수용적 메카니즘
-                {
-                    progressCb?.Report(40);
-                    for(int x = 0; x < rotateFlippedBitmap.Width; x++)
-                    {
-                        for(int y = 0; y < rotateFlippedBitmap.Height; y++)
-                        {
-                            if(rotateFlippedBitmap.GetPixel(x, y).A != 0)
-                            {
-                                int targetYPos = (int)((y + 0.5) * scale);
-                                if(targetYPos < 0 || targetYPos >= newHeight) continue;
-                                int targetXPos = (int)((x + 0.5) * scale);
-                                if(targetXPos < 0 || targetXPos >= newWidth) continue;
-                                pixels[targetYPos * bitmapStride + targetXPos / 8] |= (byte)(0x80 >> (targetXPos % 8));
-                            }
-                        }
-
-                        var currentProgress = x * 60 / rotateFlippedBitmap.Width + 40;
-                        if(currentProgress > lastProgress)
-                        {
-                            lastProgress = currentProgress;
-                            progressCb?.Report(currentProgress);
-                        }
-                    }
+                    if(bitmapData != null) scaledBitmap.UnlockBits(bitmapData);
+                    rotateFlippedBitmap?.Dispose();
+                    originalBitmap?.Dispose();
                 }
 
-                timer.Stop();
-                //Console.WriteLine($"OGM flag : {timer.ElapsedMilliseconds}");
+                progressCb?.Report(100);
 
-                // 랜드마크 중점 OGM 반영
-                var transformer = CoordTransformAlgorithms.CalculateTransformer(originalBitmap.Width, originalBitmap.Height, rotation, scale);
-                foreach(var polygon in includedPolygons)
-                {
-                    // 최종 scaledBitmap에 해당하는 cell의 값을 true로 할당해 주기 위해,
-                    // pixels 배열에 해당하는 위치의 비트를 1로 설정
-                    Point calculatedCenter = CoordTransformAlgorithms.CalculatePolygonCenter(polygon); // Center
-                    Point transformedLoc = transformer.Transform(calculatedCenter);      // Location
-
-                    int targetX = (int)transformedLoc.X;
-                    int targetY = (int)transformedLoc.Y;
-
-                    // 경계 Assert
-                    Debug.Assert(targetX >= 0 && targetX < newWidth && targetY >= 0 && targetY < newHeight,
-                        $"Transformed location out of bounds: {targetX}, {targetY}");
-                    targetX = Math.Max(0, Math.Min(newWidth - 1, targetX));
-                    targetY = Math.Max(0, Math.Min(newHeight - 1, targetY));
-
-                    int byteIndex = targetY * bitmapData.Stride + (targetX / 8);
-                    byte mask = (byte)(0b10000000 >> (targetX % 8));
-                    pixels[byteIndex] |= mask;
-                }
-
-                Marshal.Copy(pixels, 0, bitmapData.Scan0, pixels.Length);
+                return scaledBitmap;
             }
-            finally
+            catch
             {
-                if(bitmapData != null) scaledBitmap.UnlockBits(bitmapData);
-                rotateFlippedBitmap?.Dispose();
-                originalBitmap?.Dispose();
+                scaledBitmap?.Dispose();
+                throw;
             }
-
-            progressCb?.Report(100);
-
-            return scaledBitmap;
         }
 
 
@@ -965,28 +991,41 @@ namespace IndoorMapTools.Algorithm
             source.CopyPixels(pixelData, stride, 0);
 
             var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            BitmapData bmpData = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, width, height),
-                ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-
-            int* dst = (int*)bmpData.Scan0;
-
-            int dstStridePixels = bmpData.Stride / 4;
-
-            for(int y = 0; y < height; y++)
+            try
             {
-                for(int x = 0; x < width; x++)
+                BitmapData bmpData = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, width, height),
+                    ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                try
                 {
-                    int byteIndex = y * stride + x / 8;
-                    int bitIndex = 7 - (x % 8);
-                    bool isWhite = (pixelData[byteIndex] & (1 << bitIndex)) != 0;
+                    int* dst = (int*)bmpData.Scan0;
 
-                    dst[y * dstStridePixels + x] = isWhite ? unchecked((int)0xFFFFFFFF) : 0x00000000;
+                    int dstStridePixels = bmpData.Stride / 4;
+
+                    for(int y = 0; y < height; y++)
+                    {
+                        for(int x = 0; x < width; x++)
+                        {
+                            int byteIndex = y * stride + x / 8;
+                            int bitIndex = 7 - (x % 8);
+                            bool isWhite = (pixelData[byteIndex] & (1 << bitIndex)) != 0;
+
+                            dst[y * dstStridePixels + x] = isWhite ? unchecked((int)0xFFFFFFFF) : 0x00000000;
+                        }
+                    }
+
                 }
+                finally
+                {
+                    bitmap.UnlockBits(bmpData);
+                }
+                bitmap.SetResolution(96, 96);
+                return bitmap;
             }
-
-            bitmap.UnlockBits(bmpData);
-            bitmap.SetResolution(96, 96);
-            return bitmap;
+            catch
+            {
+                bitmap.Dispose();
+                throw;
+            }
         }
 
         /// <summary>

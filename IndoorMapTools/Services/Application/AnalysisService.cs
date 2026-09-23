@@ -43,16 +43,22 @@ namespace IndoorMapTools.Services.Application
             Dictionary<Floor, List<System.Drawing.Bitmap>> ogmSegments = AnalysisAlgorithms.GenerateAndSegmentOGM(
                 building.Floors, reachableResolution, conservativeCellValidation, progBox);
 
-            // Segment 들을 FloorToAreas로 변환 (OGM segment 필요)
-            if(progressCb != null) progBox = new((p) => progressCb.Invoke(60 + p / 20)); // 진행률 60~65%
-            Dictionary<Floor, List<Area>> floorToAreas = AnalysisAlgorithms.OGMSegmentsToAreas(ogmSegments.ToArray(), progBox);
+            Dictionary<Floor, List<Area>> floorToAreas;
+            List<Area> areas;
+            try
+            {
+                // Segment 들을 FloorToAreas로 변환 (OGM segment 필요)
+                if(progressCb != null) progBox = new((p) => progressCb.Invoke(60 + p / 20)); // 진행률 60~65%
+                floorToAreas = AnalysisAlgorithms.OGMSegmentsToAreas(ogmSegments.ToArray(), progBox);
 
-            // Areas 리스트 생성
-            List<Area> areas = new();
-            foreach(var kvp in floorToAreas) areas.AddRange(kvp.Value);
-
-            // OGM 비트맵 메모리 해제
-            foreach(var kvp in ogmSegments) foreach(var bmp in kvp.Value) bmp.Dispose();
+                // Areas 리스트 생성
+                areas = new();
+                foreach(var kvp in floorToAreas) areas.AddRange(kvp.Value);
+            }
+            finally
+            {
+                foreach(var kvp in ogmSegments) foreach(var bmp in kvp.Value) bmp.Dispose();
+            }
 
             if(progressCb != null) progBox = new(progressCb);
 

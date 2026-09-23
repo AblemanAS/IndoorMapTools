@@ -262,11 +262,9 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
 
         private void PackMapImage(BitmapSource source, double rotation, string filePath)
         {
-            Bitmap originalBitmap = source.ToBitmap();
-            Bitmap rotatedBitmap = ImageAlgorithms.GetRotatedBitmap(originalBitmap, rotation);
+            using Bitmap originalBitmap = source.ToBitmap();
+            using Bitmap rotatedBitmap = ImageAlgorithms.GetRotatedBitmap(originalBitmap, rotation);
             rotatedBitmap.Save(filePath, ImageFormat.Png);
-            originalBitmap.Dispose();
-            rotatedBitmap.Dispose();
         }
     }
 }

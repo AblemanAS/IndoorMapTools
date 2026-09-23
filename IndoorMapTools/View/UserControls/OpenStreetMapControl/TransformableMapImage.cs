@@ -101,7 +101,13 @@ namespace IndoorMapTools.OpenStreetMapControl
             if(e.NewValue != null && e.NewValue is not BitmapSource)
                 throw new InvalidOperationException($"{nameof(TransformableMapImage)} only supports BitmapSource as Image.Source.");
             if(instance.Source != null) instance.RequestUpdatePositionRectOnNextRender();
-            else instance.UnsubscribeRendering();
+            else
+            {
+                instance.isOnDrag = false;
+                if(instance.IsMouseCaptured) instance.ReleaseMouseCapture();
+                if(instance.UngrabCursor != null) instance.Cursor = instance.UngrabCursor;
+                instance.UnsubscribeRendering();
+            }
         }
 
         // 커서 설정
@@ -227,6 +233,8 @@ namespace IndoorMapTools.OpenStreetMapControl
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
+            if(Source == null) return;
+
             // 거의 발생하지 않지만, 드래그 중인 상태에서 MouseUp 없이
             // 새로 드래그가 시작될 경우에 대한 처리
             if(isOnDrag) UpdateTransformPropertiesFromDragState();
@@ -311,6 +319,8 @@ namespace IndoorMapTools.OpenStreetMapControl
 
         protected override void OnRender(DrawingContext dc)
         {
+            if(Source == null) return;
+
             // TinyImage가 존재하면서, 렌더링 크기가 매우 작을 경우 이로 대체
             if(TinyImage != null && ActualHeight < 24 && ActualWidth < 24)
             {

@@ -115,29 +115,37 @@ namespace IndoorMapTools.Algorithm
             float newWidth = (float)(Math.Abs(bitmap.Width * Math.Cos(angle)) + Math.Abs(bitmap.Height * Math.Sin(angle)));
             float newHeight = (float)(Math.Abs(bitmap.Width * Math.Sin(angle)) + Math.Abs(bitmap.Height * Math.Cos(angle)));
             var rotatedImage = new Bitmap((int)Math.Ceiling(newWidth), (int)Math.Ceiling(newHeight), PixelFormat.Format32bppArgb);
-            rotatedImage.SetResolution(96, 96);
-            rotatedImage.MakeTransparent();
-
-            using Graphics g = Graphics.FromImage(rotatedImage);
-
-            var matrix = new Drawing2D.Matrix();
-            matrix.Translate((newWidth - bitmap.Width) / 2, (newHeight - bitmap.Height) / 2, Drawing2D.MatrixOrder.Append);
-            matrix.RotateAt((float)rotation, new System.Drawing.PointF(newWidth / 2, newHeight / 2), Drawing2D.MatrixOrder.Append);
-            g.Transform = matrix;
-            if(accurate)
+            try
             {
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-            }
-            else
-            {
-                g.InterpolationMode = InterpolationMode.Bilinear;
-                g.PixelOffsetMode = PixelOffsetMode.None;
-            }
-            g.Clear(System.Drawing.Color.Transparent);
-            g.DrawImage(bitmap, new System.Drawing.PointF(0, 0));
+                rotatedImage.SetResolution(96, 96);
+                rotatedImage.MakeTransparent();
 
-            return rotatedImage;
+                using Graphics g = Graphics.FromImage(rotatedImage);
+
+                using var matrix = new Drawing2D.Matrix();
+                matrix.Translate((newWidth - bitmap.Width) / 2, (newHeight - bitmap.Height) / 2, Drawing2D.MatrixOrder.Append);
+                matrix.RotateAt((float)rotation, new System.Drawing.PointF(newWidth / 2, newHeight / 2), Drawing2D.MatrixOrder.Append);
+                g.Transform = matrix;
+                if(accurate)
+                {
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                }
+                else
+                {
+                    g.InterpolationMode = InterpolationMode.Bilinear;
+                    g.PixelOffsetMode = PixelOffsetMode.None;
+                }
+                g.Clear(System.Drawing.Color.Transparent);
+                g.DrawImage(bitmap, new System.Drawing.PointF(0, 0));
+
+                return rotatedImage;
+            }
+            catch
+            {
+                rotatedImage.Dispose();
+                throw;
+            }
         }
 
 
@@ -256,31 +264,40 @@ namespace IndoorMapTools.Algorithm
         public static byte[] ToArray(this WriteableBitmap reachable)
         {
             reachable.Lock();
-            int bufferSize = reachable.BackBufferStride * reachable.PixelHeight;
-            byte[] buffer = new byte[bufferSize];
-            Marshal.Copy(reachable.BackBuffer, buffer, 0, bufferSize);
-            reachable.Unlock();
-            return buffer;
+            try
+            {
+                int bufferSize = reachable.BackBufferStride * reachable.PixelHeight;
+                byte[] buffer = new byte[bufferSize];
+                Marshal.Copy(reachable.BackBuffer, buffer, 0, bufferSize);
+                return buffer;
+            }
+            finally { reachable.Unlock(); }
         }
 
 
         public static void FromArray(this WriteableBitmap reachable, byte[] buffer)
         {
             reachable.Lock();
-            int bufferSize = reachable.BackBufferStride * reachable.PixelHeight;
-            Marshal.Copy(buffer, 0, reachable.BackBuffer, bufferSize);
-            reachable.AddDirtyRect(new Int32Rect(0, 0, reachable.PixelWidth, reachable.PixelHeight));
-            reachable.Unlock();
+            try
+            {
+                int bufferSize = reachable.BackBufferStride * reachable.PixelHeight;
+                Marshal.Copy(buffer, 0, reachable.BackBuffer, bufferSize);
+                reachable.AddDirtyRect(new Int32Rect(0, 0, reachable.PixelWidth, reachable.PixelHeight));
+            }
+            finally { reachable.Unlock(); }
         }
 
 
         public static void FromArray(this WriteableBitmap reachable, IntPtr buffer)
         {
             reachable.Lock();
-            int bufferSize = reachable.BackBufferStride * reachable.PixelHeight;
-            unsafe { Buffer.MemoryCopy((void*)buffer, (void*)reachable.BackBuffer, bufferSize, bufferSize); }
-            reachable.AddDirtyRect(new Int32Rect(0, 0, reachable.PixelWidth, reachable.PixelHeight));
-            reachable.Unlock();
+            try
+            {
+                int bufferSize = reachable.BackBufferStride * reachable.PixelHeight;
+                unsafe { Buffer.MemoryCopy((void*)buffer, (void*)reachable.BackBuffer, bufferSize, bufferSize); }
+                reachable.AddDirtyRect(new Int32Rect(0, 0, reachable.PixelWidth, reachable.PixelHeight));
+            }
+            finally { reachable.Unlock(); }
         }
     }
 }
