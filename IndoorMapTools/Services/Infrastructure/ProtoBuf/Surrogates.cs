@@ -58,7 +58,7 @@ namespace IndoorMapTools.Services.Infrastructure.ProtoBuf
     /// Bitmap 바이너리 및 PixelWidth, PixelHeight로 직렬화
     /// </summary>
     [ProtoContract]
-    internal class ReachableSurrogate // 96DPI, Indexed8
+    internal class ReachableSurrogate // 96DPI, Indexed1
     {
         [ProtoMember(1)] public byte[] Binary { get; set; }
         [ProtoMember(2)] public int PixelWidth { get; set; }
@@ -83,6 +83,13 @@ namespace IndoorMapTools.Services.Infrastructure.ProtoBuf
         public static explicit operator WriteableBitmap(ReachableSurrogate surrogate)
         {
             if(surrogate == null || surrogate.Binary == null) return null;
+
+            // Indexed1 rows in the persisted WPF back buffer are DWORD-aligned.
+            long stride = ((long)surrogate.PixelWidth + 31) / 32 * 4;
+            long length = stride * surrogate.PixelHeight;
+            if(surrogate.PixelWidth <= 0 || surrogate.PixelHeight <= 0 ||
+                length > int.MaxValue || length != surrogate.Binary.LongLength)
+                throw new InvalidDataException("Invalid reachable image dimensions or buffer length.");
 
             WriteableBitmap reachable = ReachableAlgorithms.CreateReachable(surrogate.PixelWidth, surrogate.PixelHeight);
             reachable.Dispatcher.Invoke(() => reachable.FromArray(surrogate.Binary));

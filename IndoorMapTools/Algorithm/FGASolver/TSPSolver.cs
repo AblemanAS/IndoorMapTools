@@ -196,6 +196,7 @@ namespace IndoorMapTools.Algorithm.FGASolver
         public int[] SolveChristofides(uint[,] matrix)
         {
             int n = matrix.GetLength(0);
+            if(n == 0) return Array.Empty<int>();
 
             // 1. Prim 알고리즘을 이용하여 MST 계산
             List<TSPEdge> mstEdges = ComputeMST_Prim(matrix);
@@ -244,6 +245,7 @@ namespace IndoorMapTools.Algorithm.FGASolver
             // TSP를 위한 cost matrix 생성
             int groupCount = fgaMatrix.GetLength(0);
             int floorCount = fgaMatrix.GetLength(1);
+            if(groupCount == 0) return Array.Empty<int>();
 
             var costMatrix = new uint[groupCount, groupCount];
             for(int g1 = 0; g1 < groupCount; g1++)

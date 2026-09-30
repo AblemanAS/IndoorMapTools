@@ -17,7 +17,9 @@ limitations under the License.
 ********************************************************************************/
 
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
+using System.Web.Script.Serialization;
 using System.Windows;
 
 namespace IndoorMapTools.Services.Infrastructure.IMPJ
@@ -45,6 +47,7 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         }
 
         private readonly StringBuilder builder = new StringBuilder();
+        private readonly JavaScriptSerializer stringSerializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         private readonly Stack<JsonStructure> structureStack = new Stack<JsonStructure>();
 
         /// <summary>
@@ -129,7 +132,7 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         public void WritePropertyName(string propertyName)
         {
             PrepareAppend();
-            builder.Append("\"" + propertyName + "\": ");
+            builder.Append(stringSerializer.Serialize(propertyName ?? string.Empty)).Append(": ");
             asValue = true;
         }
 
@@ -140,7 +143,7 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         public void WriteValue(string propertyValue)
         {
             PrepareAppend();
-            builder.Append("\"" + propertyValue + "\"");
+            builder.Append(stringSerializer.Serialize(propertyValue ?? string.Empty));
         }
 
         /// <summary>
@@ -152,7 +155,14 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         {
             string numExpr = "0." + new string('#', precision);
             PrepareAppend();
-            builder.Append(propertyValue.ToString(numExpr));
+            builder.Append(propertyValue.ToString(numExpr, CultureInfo.InvariantCulture));
+        }
+
+        public void WriteRoundTripPropertyPair(string propertyName, double propertyValue)
+        {
+            WritePropertyName(propertyName);
+            PrepareAppend();
+            builder.Append(propertyValue.ToString("G17", CultureInfo.InvariantCulture));
         }
 
         /// <summary>
@@ -162,7 +172,7 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         public void WriteValue(int propertyValue)
         {
             PrepareAppend();
-            builder.Append(propertyValue.ToString());
+            builder.Append(propertyValue.ToString(CultureInfo.InvariantCulture));
         }
 
         /// <summary>
@@ -174,7 +184,7 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         {
             string numExpr = "0." + new string('#', precision);
             PrepareAppend();
-            builder.Append("[" + propertyValue.X.ToString(numExpr) + ", " + propertyValue.Y.ToString(numExpr) + "]");
+            builder.Append("[" + propertyValue.X.ToString(numExpr, CultureInfo.InvariantCulture) + ", " + propertyValue.Y.ToString(numExpr, CultureInfo.InvariantCulture) + "]");
         }
 
         /// <summary>
@@ -186,9 +196,9 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
             string numExpr = "0." + new string('#', precision);
             PrepareAppend();
             builder.Append("[");
-            var iter = propertyValue.GetEnumerator();
-            if(iter.MoveNext()) builder.Append("[" + iter.Current.X.ToString(numExpr) + ", " + iter.Current.Y.ToString(numExpr) + "]");
-            while(iter.MoveNext()) builder.Append(", [" + iter.Current.X.ToString(numExpr) + ", " + iter.Current.Y.ToString(numExpr) + "]");
+            using var iter = propertyValue.GetEnumerator();
+            if(iter.MoveNext()) builder.Append("[" + iter.Current.X.ToString(numExpr, CultureInfo.InvariantCulture) + ", " + iter.Current.Y.ToString(numExpr, CultureInfo.InvariantCulture) + "]");
+            while(iter.MoveNext()) builder.Append(", [" + iter.Current.X.ToString(numExpr, CultureInfo.InvariantCulture) + ", " + iter.Current.Y.ToString(numExpr, CultureInfo.InvariantCulture) + "]");
             builder.Append("]");
         }
 

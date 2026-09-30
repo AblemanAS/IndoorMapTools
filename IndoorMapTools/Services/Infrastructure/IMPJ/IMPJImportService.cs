@@ -96,8 +96,13 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
                         ? levelCompare
                         : left.DirectoryIndex.CompareTo(right.DirectoryIndex);
                 });
+                var floorNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach(var importedFloor in importedFloors)
+                {
+                    if(!floorNames.Add(importedFloor.Floor.Name))
+                        throw new InvalidDataException("Duplicate floor name in IMPJ metadata.");
                     resultProject.Building.AddFloor(importedFloor.Floor);
+                }
 
                 if(TryGetConsistentResolution(importedFloors, out double reachableResolution))
                     resultProject.ReachableResolution = reachableResolution;
@@ -123,7 +128,13 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
 
             return resultProject;
             }
-            finally { if(Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, true); }
+            finally
+            {
+                // Cleanup must not replace the import outcome with a temporary-file error.
+                try { if(Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, true); }
+                catch(IOException) { }
+                catch(UnauthorizedAccessException) { }
+            }
         }
 
 
@@ -135,6 +146,10 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
                 bool matchesCeilGrid =
                     rawBitmap.Width == Math.Max(1, (int)Math.Ceiling(floor.MapImage.PixelWidth * reachableScale)) &&
                     rawBitmap.Height == Math.Max(1, (int)Math.Ceiling(floor.MapImage.PixelHeight * reachableScale));
+
+                if(!matchesCeilGrid)
+                    matchesCeilGrid = IsRoundedGridCompatible(floor.MapImage.PixelWidth, floor.MapImage.PixelHeight,
+                        rawBitmap.Width, rawBitmap.Height, floorAttr.OgmResolution.Value, floor.MapImagePPM);
 
                 floor.Reachable = matchesCeilGrid
                     ? ReachableAlgorithms.BuildReachablefromOGM(rawBitmap,
@@ -150,6 +165,28 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         }
 
 
+        private static bool IsRoundedGridCompatible(int width, int height, int gridWidth, int gridHeight,
+            double resolution, double ppm)
+        {
+            // Older exports rounded both operands to 12 fractional digits.
+            const double halfDecimalUnit = 0.5e-12;
+            const double arithmeticMargin = 8 * 2.2204460492503131e-16;
+            if(!(resolution > halfDecimalUnit) || !(ppm > halfDecimalUnit) ||
+                double.IsInfinity(resolution) || double.IsInfinity(ppm)) return false;
+
+            double minScale = 1.0 / (resolution + halfDecimalUnit) / (ppm + halfDecimalUnit);
+            double maxScale = 1.0 / (resolution - halfDecimalUnit) / (ppm - halfDecimalUnit);
+            if(!(minScale > 0) || double.IsInfinity(maxScale)) return false;
+            minScale *= 1 - arithmeticMargin;
+            maxScale *= 1 + arithmeticMargin;
+
+            // Both axes must admit the same scale: gridSize - 1 < imageSize * scale <= gridSize.
+            double lower = Math.Max((gridWidth - 1.0) / width, (gridHeight - 1.0) / height);
+            double upper = Math.Min(gridWidth / (double)width, gridHeight / (double)height);
+            return upper > lower && maxScale > lower && minScale <= upper;
+        }
+
+
         private void DeserializeBuildingAttr(Building building, out int epsg, string jsonText)
         {
             Dictionary<string, object> jsonDict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(jsonText);
@@ -157,8 +194,14 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
             building.Address = (string)jsonDict[IMPJDefinitions.PROP_BUILDING_ADDRESS];
 
             // IMPJ 호환성!!! #######################
-            try { epsg = Convert.ToInt32(jsonDict[IMPJDefinitions.PROP_PROJECT_CRS]); } 
-            catch { epsg = IMPJDefinitions.IMPORT_DEFAULT_EPSG; }
+            epsg = IMPJDefinitions.IMPORT_DEFAULT_EPSG;
+            if(jsonDict.TryGetValue(IMPJDefinitions.PROP_PROJECT_CRS, out var crsValue))
+            {
+                double code = ReadFiniteDouble(crsValue, "EPSG");
+                if(code != Math.Truncate(code) || code < 0 || code > int.MaxValue)
+                    throw new InvalidDataException("EPSG must be a non-negative integer.");
+                epsg = (int)code;
+            }
 
             var rawListOutline = (ArrayList)jsonDict[IMPJDefinitions.PROP_BUILDING_OUTLINE];
             building.Outline = new Point[rawListOutline.Count];
@@ -166,10 +209,16 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
             for(int i = 0; i < rawListOutline.Count; i++)
             {
                 var rawNode = (ArrayList)rawListOutline[i];
-                building.Outline[i] = new Point(Convert.ToDouble(rawNode[0]), Convert.ToDouble(rawNode[1]));
+                building.Outline[i] = new Point(ReadFiniteDouble(rawNode[0], "building outline X"),
+                    ReadFiniteDouble(rawNode[1], "building outline Y"));
             }
 
             building.Outline = glSvc.ProjectToGlobalSystem(building.Outline, epsg);
+            foreach(var point in building.Outline)
+            {
+                ReadFiniteDouble(point.X, "projected building outline X");
+                ReadFiniteDouble(point.Y, "projected building outline Y");
+            }
         }
 
 
@@ -179,6 +228,8 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
             {
                 string curGroupTypeJsonStr = (string)landmarkGroup[IMPJDefinitions.PROP_GROUP_TYPE];
                 var curGroupType = (LandmarkType)IMPJDefinitions.GROUP_TYPE_STRING.IndexOf(curGroupTypeJsonStr);
+                if((int)curGroupType < 0)
+                    throw new InvalidDataException("Unknown landmark group type in IMPJ metadata.");
                 string curLandmarkGroupName = EntityNamer.GetNumberedLandmarkGroupName(namespaceMap, curGroupType);
                 var curGroup = new LandmarkGroup(curLandmarkGroupName, building, curGroupType);
                 building.AddLandmarkGroup(curGroup);
@@ -187,16 +238,18 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
                 foreach(Dictionary<string, object> curLandmarkJsonDict in landmarksJsonList)
                 {
                     string curLandmarkFloorName = (string)curLandmarkJsonDict[IMPJDefinitions.PROP_LANDMARK_PARENTFLOOR];
+                    bool foundFloor = false;
                     foreach(var curFloor in building.Floors)
                     {
                         if(curFloor.Name == curLandmarkFloorName)
                         {
-                            double mapImageHeight = curFloor.MapImage.PixelHeight - 1;
+                            foundFloor = true;
+                            double mapImageHeight = curFloor.MapImage.PixelHeight;
                             double ppm = curFloor.MapImagePPM;
 
                             // 랜드마크 픽셀 좌표 계산
-                            var curLandmarkLocX = Convert.ToDouble(curLandmarkJsonDict[IMPJDefinitions.PROP_LANDMARK_X]) * ppm;
-                            var curLandmarkLocY = mapImageHeight - Convert.ToDouble(curLandmarkJsonDict[IMPJDefinitions.PROP_LANDMARK_Y]) * ppm;
+                            var curLandmarkLocX = ReadFiniteDouble(ReadFiniteDouble(curLandmarkJsonDict[IMPJDefinitions.PROP_LANDMARK_X], "landmark X") * ppm, "landmark pixel X");
+                            var curLandmarkLocY = ReadFiniteDouble(mapImageHeight - ReadFiniteDouble(curLandmarkJsonDict[IMPJDefinitions.PROP_LANDMARK_Y], "landmark Y") * ppm, "landmark pixel Y");
 
                             // 랜드마크 생성 및 포함
                             var curLandmark = new Landmark(EntityNamer.GetNumberedLandmarkName(namespaceMap, curGroupType), 
@@ -205,25 +258,30 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
                             curFloor.AddLandmark(curLandmark);
 
                             // 접근 유형
-                            curLandmark.AccessType = Convert.ToInt32(curLandmarkJsonDict[IMPJDefinitions.PROP_LANDMARK_ACCESSTYPE]);
+                            double accessType = ReadFiniteDouble(curLandmarkJsonDict[IMPJDefinitions.PROP_LANDMARK_ACCESSTYPE], "landmark access type");
+                            if(accessType != -1 && accessType != 0 && accessType != 1)
+                                throw new InvalidDataException("Landmark access type must be -1, 0 or 1.");
+                            curLandmark.AccessType = (int)accessType;
 
                             // 방향
                             var directionList = (ArrayList)curLandmarkJsonDict[IMPJDefinitions.PROP_LANDMARK_DIRECTION];
-                            curLandmark.Direction = (int)(Math.Atan2(Convert.ToDouble(directionList[1]),
-                                Convert.ToDouble(directionList[0])) * -180.0 / Math.PI);
+                            curLandmark.Direction = (int)(Math.Atan2(ReadFiniteDouble(directionList[1], "direction Y"),
+                                ReadFiniteDouble(directionList[0], "direction X")) * -180.0 / Math.PI);
 
                             // 외곽선
                             var outlineList = (ArrayList)curLandmarkJsonDict[IMPJDefinitions.PROP_LANDMARK_OUTLINE];
                             curLandmark.Outline = new Point[outlineList.Count];
                             for(int i = 0; i < outlineList.Count; i++)
                             {
-                                curLandmark.Outline[i].X = Convert.ToDouble(((ArrayList)outlineList[i])[0]) * ppm;
-                                curLandmark.Outline[i].Y = mapImageHeight - Convert.ToDouble(((ArrayList)outlineList[i])[1]) * ppm;
+                                curLandmark.Outline[i].X = ReadFiniteDouble(ReadFiniteDouble(((ArrayList)outlineList[i])[0], "outline X") * ppm, "outline pixel X");
+                                curLandmark.Outline[i].Y = ReadFiniteDouble(mapImageHeight - ReadFiniteDouble(((ArrayList)outlineList[i])[1], "outline Y") * ppm, "outline pixel Y");
                             }
 
                             break;
                         }
                     }
+                    if(!foundFloor)
+                        throw new InvalidDataException("Landmark references a floor that does not exist.");
                 }
             }
         }
@@ -235,26 +293,55 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
 
             Dictionary<string, object> jsonDict = serializer.Deserialize<Dictionary<string, object>>(jsonText);
             floor.Name = (string)jsonDict[IMPJDefinitions.PROP_FLOOR_NAME];
-            floor.Height = Convert.ToSingle(jsonDict[IMPJDefinitions.PROP_FLOOR_HEIGHT]);
+            if(string.IsNullOrWhiteSpace(floor.Name))
+                throw new InvalidDataException("Floor name must not be empty.");
+            float floorHeight = Convert.ToSingle(jsonDict[IMPJDefinitions.PROP_FLOOR_HEIGHT]);
+            if(float.IsNaN(floorHeight) || float.IsInfinity(floorHeight))
+                throw new InvalidDataException("Floor height must be finite.");
+            floor.Height = floorHeight;
             var rawOffset = (ArrayList)jsonDict[IMPJDefinitions.PROP_FLOOR_OFFSET];
-            var localOffset = new Point(Convert.ToDouble(rawOffset[0]), Convert.ToDouble(rawOffset[1]));
+            var localOffset = new Point(ReadFiniteDouble(rawOffset[0], "floor offset X"), ReadFiniteDouble(rawOffset[1], "floor offset Y"));
             var globalOffset = glSvc.ProjectToGlobalSystem(localOffset, crs);
-            floor.LeftLongitude = globalOffset.X;
-            floor.BottomLatitude = globalOffset.Y;
+            floor.LeftLongitude = ReadFiniteDouble(globalOffset.X, "floor longitude");
+            floor.BottomLatitude = ReadFiniteDouble(globalOffset.Y, "floor latitude");
             var curFloorImageJsonDict = (Dictionary<string, object>)jsonDict[IMPJDefinitions.PROP_FLOOR_IMAGE];
-            floor.MapImagePPM = Convert.ToDouble(curFloorImageJsonDict[IMPJDefinitions.PROP_FLOOR_IMAGE_PPM]);
+            floor.MapImagePPM = ReadFiniteDouble(curFloorImageJsonDict[IMPJDefinitions.PROP_FLOOR_IMAGE_PPM], "image PPM");
+            if(floor.MapImagePPM <= 0)
+                throw new InvalidDataException("Image PPM must be greater than zero.");
 
             double? ogmResolution = null;
-            try
+            if(jsonDict.TryGetValue(IMPJDefinitions.PROP_FLOOR_OGM, out var ogmValue))
             {
-                var curFloorOgmJsonDict = (Dictionary<string, object>)jsonDict[IMPJDefinitions.PROP_FLOOR_OGM];
-                double parsedResolution = Convert.ToDouble(curFloorOgmJsonDict[IMPJDefinitions.PROP_FLOOR_OGM_RES]);
-                if(parsedResolution > 0 && !double.IsNaN(parsedResolution) && !double.IsInfinity(parsedResolution))
+                if(ogmValue is not Dictionary<string, object> curFloorOgmJsonDict)
+                    throw new InvalidDataException("Invalid OGM metadata.");
+                if(curFloorOgmJsonDict.TryGetValue(IMPJDefinitions.PROP_FLOOR_OGM_RES, out var resolutionValue))
+                {
+                    double parsedResolution = ReadFiniteDouble(resolutionValue, "OGM resolution");
+                    if(parsedResolution <= 0) throw new InvalidDataException("OGM resolution must be greater than zero.");
                     ogmResolution = parsedResolution;
+                }
             }
-            catch { }
+
+            if(ogmResolution.HasValue)
+            {
+                double scale = ReadFiniteDouble(1.0 / ogmResolution.Value / floor.MapImagePPM, "OGM scale");
+                if(scale <= 0) throw new InvalidDataException("OGM scale must be greater than zero.");
+            }
 
             return new FloorImportAttributes(Convert.ToInt32(jsonDict[IMPJDefinitions.PROP_FLOOR_LEVEL]), ogmResolution);
+        }
+
+        private static double ReadFiniteDouble(object value, string field)
+        {
+            if(value == null || value is bool)
+                throw new InvalidDataException("Missing or invalid numeric field: " + field);
+            double number;
+            try { number = Convert.ToDouble(value); }
+            catch(Exception ex) when(ex is FormatException || ex is InvalidCastException || ex is OverflowException)
+            { throw new InvalidDataException("Invalid numeric field: " + field, ex); }
+            if(double.IsNaN(number) || double.IsInfinity(number))
+                throw new InvalidDataException("Non-finite numeric field: " + field);
+            return number;
         }
 
 

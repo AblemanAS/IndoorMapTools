@@ -387,21 +387,29 @@ namespace IndoorMapTools.OpenStreetMapControl
             private static BitmapImage failedImage;
 
             private static HttpClient client;
+            private static readonly object clientLock = new();
             private static HttpClient Client
             {
                 get
                 {
-                    if(client == null)
+                    lock(clientLock)
                     {
-                        client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
-                        string appVersion = (string)Application.Current.FindResource("AppVersion");
-                        client.DefaultRequestHeaders.UserAgent.Clear();
-                        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("IndoorMapTools", appVersion));
-                        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("(Windows NT 10.0; Win64; x64)"));
-                        client.DefaultRequestHeaders.Accept.ParseAdd("image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
-                    }
+                        if(client == null)
+                        {
+                            string appVersion = (string)Application.Current.FindResource("AppVersion");
+                            var initialized = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+                            try
+                            {
+                                initialized.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("IndoorMapTools", appVersion));
+                                initialized.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("(Windows NT 10.0; Win64; x64)"));
+                                initialized.DefaultRequestHeaders.Accept.ParseAdd("image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
+                                client = initialized;
+                            }
+                            catch { initialized.Dispose(); throw; }
+                        }
 
-                    return client;
+                        return client;
+                    }
                 }
             }
 
@@ -428,7 +436,14 @@ namespace IndoorMapTools.OpenStreetMapControl
                 var sourceTile = LoadOrDownloadTile(x >> zoomDiff, y >> zoomDiff, z - zoomDiff,
                     url, requestHeaders, offset, coordinates, cacheId);
                 if(sourceTile == null || zoomDiff == 0) return sourceTile;
-                return ExtractAndScaleSubTile(sourceTile, x, y, zoomDiff);
+                // Parent cropping below assumes a 256-pixel XYZ tile.
+                if(sourceTile.PixelWidth != 256 || sourceTile.PixelHeight != 256) return null;
+                try { return ExtractAndScaleSubTile(sourceTile, x, y, zoomDiff); }
+                catch(Exception ex)
+                {
+                    Trace.TraceWarning("Tile crop failed ({0}).", ex.GetType().Name);
+                    return null;
+                }
             }
 
             private static Uri CreateTileAddress(string url, long x, long y, int z, int offset, bool coordinates)

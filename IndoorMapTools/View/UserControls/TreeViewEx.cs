@@ -263,11 +263,11 @@ namespace IndoorMapTools.View.UserControls
             DependencyProperty.Register(nameof(SelectedItem), typeof(object), typeof(TreeViewEx),
                 new FrameworkPropertyMetadata(OnSelectedItemChanged) { BindsTwoWayByDefault = true });
 
-        protected static void OnSelectedItemChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        protected static async void OnSelectedItemChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if(d is not TreeViewEx instance) return;
             if(((TreeView)instance).SelectedItem == instance.SelectedItem) return;
-            _ = SelectItemAsync(instance, e.NewValue);
+            await SelectItemAsync(instance, e.NewValue);
         }
 
         private int restGetContainerRetry;

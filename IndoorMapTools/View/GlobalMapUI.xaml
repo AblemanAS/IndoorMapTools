@@ -250,7 +250,7 @@ limitations under the License.
                        ToolTipService.InitialShowDelay="0">
                 <TextBlock Text="{DynamicResource strings.MapScale}" />
                 <TextBlock Text=" : " />
-                <uc:EditableText Grid.Column="2" Postfix=" ppm" Validator="PositiveDouble"
+                <uc:EditableText Grid.Column="2" Postfix=" ppm" Validator="FinitePositiveDouble"
                                  Value="{Binding MapImagePPM, Mode=TwoWay, StringFormat=\{0:F4\}}"/>
             </StackPanel>
 

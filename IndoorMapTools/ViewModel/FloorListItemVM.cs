@@ -80,7 +80,12 @@ namespace IndoorMapTools.ViewModel
 
         [RelayCommand] private void ReorderFloor(int destIndex) => Model.ParentBuilding.MoveFloor(Model, destIndex);
         [RelayCommand] private void ReplicateFloor() => EntityOrganizer.ReplicateFloor(Model, ReplicationCount, ParentProject.Namespace);
-        [RelayCommand] private void PadCropMapImage() => fmeSvc.PadCropMapImage(Model, LeftPad, TopPad, RightPad, BottomPad);
+        [RelayCommand] private void PadCropMapImage()
+        {
+            try { fmeSvc.PadCropMapImage(Model, LeftPad, TopPad, RightPad, BottomPad); }
+            catch(ArgumentException) { msgSvc.ShowError(strSvc["InvalidPadCropErrorMessage"]); }
+            catch(Exception ex) { msgSvc.ShowError(ex, "Pad/crop floor image"); }
+        }
 
         [RelayCommand] private void LoadReplacementImage(string[] filePaths)
         {

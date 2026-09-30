@@ -42,7 +42,41 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
 
         public void Export(Project context, string filePath, Action<int> progressCb = null)
         {
+            if(!(context.ReachableResolution > 0) || double.IsInfinity(context.ReachableResolution))
+                throw new ArgumentException("Cell size must be finite and greater than zero.", nameof(context));
+            var floorNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                IMPJDefinitions.META_ATTR_FILE_NAME, IMPJDefinitions.LANDMARKS_ATTR_FILE_NAME
+            };
+            char[] invalidNameChars = Path.GetInvalidFileNameChars();
+            foreach(var floor in context.Building.Floors)
+            {
+                string name = floor.Name;
+                if(string.IsNullOrWhiteSpace(name) || name.IndexOfAny(invalidNameChars) >= 0 ||
+                    name.EndsWith(".", StringComparison.Ordinal) || name.EndsWith(" ", StringComparison.Ordinal))
+                    throw new ArgumentException("Floor '" + name + "' is not a valid export directory name.", nameof(context));
+
+                string deviceName = name.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+                bool numberedDevice = deviceName.Length == 4 &&
+                    (deviceName.StartsWith("COM", StringComparison.Ordinal) || deviceName.StartsWith("LPT", StringComparison.Ordinal)) &&
+                    "123456789\u00b9\u00b2\u00b3".IndexOf(deviceName[3]) >= 0;
+                if(deviceName == "CON" || deviceName == "PRN" || deviceName == "AUX" || deviceName == "NUL" || numberedDevice)
+                    throw new ArgumentException("Floor '" + name + "' uses a reserved Windows device name.", nameof(context));
+                if(!floorNames.Add(name))
+                    throw new ArgumentException("Floor '" + name + "' conflicts with another export entry.", nameof(context));
+
+                if(!(floor.MapImagePPM > 0) || double.IsInfinity(floor.MapImagePPM))
+                    throw new ArgumentException("Floor '" + floor.Name + "' must have a finite PPM greater than zero.", nameof(context));
+                double scale = 1.0 / context.ReachableResolution / floor.MapImagePPM;
+                if(!(scale > 0) || double.IsInfinity(scale))
+                    throw new ArgumentException("Floor '" + floor.Name + "' has an unrepresentable OGM scale.", nameof(context));
+            }
+
             string tempDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+            string destination = Path.GetFullPath(filePath);
+            string archiveDirectory = Path.Combine(Path.GetDirectoryName(destination), ".imt-export-" + Guid.NewGuid().ToString("N"));
+            string temporaryArchive = Path.Combine(archiveDirectory, "result.zip");
+            bool ownsArchiveDirectory = false;
 
             int maximumProgress = checked(context.Building.Floors.Count * 20 + 4);
             var progBox = new CumulativeProgressBox(maximumProgress, p => progressCb?.Invoke(p));
@@ -58,7 +92,6 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
             try
             {
                 Directory.CreateDirectory(tempDirectory);
-                if(File.Exists(filePath)) File.Delete(filePath); // 이미 Save File 존재할 경우 삭제
 
                 var buildingTask = Task.Run(() => // Building 데이터
                 {
@@ -86,13 +119,9 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
 
                     string currentFloorDirectory = Path.Combine(tempDirectory, floor.Name);
                     Directory.CreateDirectory(currentFloorDirectory);
-                    PackMapImage(floor.MapImage, floor.MapImageRotation, Path.Combine(currentFloorDirectory, IMPJDefinitions.FLOOR_IMAGE_FILE_NAME));
+                    var imageSize = PackMapImage(floor.MapImage, floor.MapImageRotation, Path.Combine(currentFloorDirectory, IMPJDefinitions.FLOOR_IMAGE_FILE_NAME));
                     progBoxfloor.Report(1);
 
-                    PointCollection[] includedPolygons = null;
-                    includedPolygons = new PointCollection[floor.Landmarks.Count];
-                    for(int i = 0; i < includedPolygons.Length; i++)
-                        includedPolygons[i] = new PointCollection(floor.Landmarks[i].Outline);
                     progBoxfloor.Report(2);
 
                     using var ogm = ReachableAlgorithms.BuildOGMfromReachable(floor.Reachable, floor.MapImageRotation,
@@ -101,19 +130,33 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
 
                     ogm.Save(Path.Combine(currentFloorDirectory, IMPJDefinitions.FLOOR_OGM_FILE_NAME), ImageFormat.Png);
                     progBoxfloor.Report(19);
-                    File.WriteAllText(Path.Combine(currentFloorDirectory, IMPJDefinitions.FLOOR_ATTR_FILE_NAME), SerializeFloorAttr(floor, context.ReachableResolution, context.CRS));
+                    File.WriteAllText(Path.Combine(currentFloorDirectory, IMPJDefinitions.FLOOR_ATTR_FILE_NAME), SerializeFloorAttr(floor, context.ReachableResolution, context.CRS, imageSize));
                     progBoxfloor.Report(20);
                 }));
 
                 // Observe every branch before cleaning up their shared temporary directory.
                 Task.WaitAll(buildingTask, landmarksTask, floorsTask);
 
-                ZipFile.CreateFromDirectory(tempDirectory, filePath);
+                if(Directory.Exists(archiveDirectory)) throw new IOException("Temporary export directory already exists.");
+                Directory.CreateDirectory(archiveDirectory);
+                ownsArchiveDirectory = true;
+                ZipFile.CreateFromDirectory(tempDirectory, temporaryArchive);
                 progBox.Report(1);
+                if(File.Exists(destination)) File.Replace(temporaryArchive, destination, null);
+                else File.Move(temporaryArchive, destination);
             }
             finally
             {
-                if(Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, true);
+                // Cleanup failures must not hide an export failure or invalidate a committed file.
+                try { if(Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, true); }
+                catch(IOException) { }
+                catch(UnauthorizedAccessException) { }
+                if(ownsArchiveDirectory)
+                {
+                    try { Directory.Delete(archiveDirectory, true); }
+                    catch(IOException) { }
+                    catch(UnauthorizedAccessException) { }
+                }
             }
         }
 
@@ -195,7 +238,7 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         }
 
 
-        private string SerializeFloorAttr(Floor floor, double reachableResolution, int crs)
+        private string SerializeFloorAttr(Floor floor, double reachableResolution, int crs, (int Width, int Height) imageSize)
         {
             var serializer = new JsonBuilder();
 
@@ -238,19 +281,16 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
                 {
                     serializer.WritePropertyPair(IMPJDefinitions.PROP_FLOOR_IMAGE_TYPE, IMPJDefinitions.EXPORT_FLOOR_IMAGE_TYPE);
 
-                    // 없애야 할 부분
-                    int newWidth = (int)(Math.Abs(imageWidth * Math.Cos(angle)) + Math.Abs(imageHeight * Math.Sin(angle)));
-                    int newHeight = (int)(Math.Abs(imageWidth * Math.Sin(angle)) + Math.Abs(imageHeight * Math.Cos(angle)));
-                    serializer.WritePropertyPair(IMPJDefinitions.PROP_FLOOR_IMAGE_WIDTH, newWidth);
-                    serializer.WritePropertyPair(IMPJDefinitions.PROP_FLOOR_IMAGE_HEIGHT, newHeight);
-                    serializer.WritePropertyPair(IMPJDefinitions.PROP_FLOOR_IMAGE_PPM, floor.MapImagePPM);
+                    serializer.WritePropertyPair(IMPJDefinitions.PROP_FLOOR_IMAGE_WIDTH, imageSize.Width);
+                    serializer.WritePropertyPair(IMPJDefinitions.PROP_FLOOR_IMAGE_HEIGHT, imageSize.Height);
+                    serializer.WriteRoundTripPropertyPair(IMPJDefinitions.PROP_FLOOR_IMAGE_PPM, floor.MapImagePPM);
                 }
                 serializer.EndObject();
 
                 serializer.WritePropertyName(IMPJDefinitions.PROP_FLOOR_OGM);
                 serializer.StartObject(false);
                 {
-                    serializer.WritePropertyPair(IMPJDefinitions.PROP_FLOOR_OGM_RES, reachableResolution);
+                    serializer.WriteRoundTripPropertyPair(IMPJDefinitions.PROP_FLOOR_OGM_RES, reachableResolution);
                 }
                 serializer.EndObject();
             }
@@ -260,11 +300,12 @@ namespace IndoorMapTools.Services.Infrastructure.IMPJ
         }
 
 
-        private void PackMapImage(BitmapSource source, double rotation, string filePath)
+        private (int Width, int Height) PackMapImage(BitmapSource source, double rotation, string filePath)
         {
             using Bitmap originalBitmap = source.ToBitmap();
             using Bitmap rotatedBitmap = ImageAlgorithms.GetRotatedBitmap(originalBitmap, rotation);
             rotatedBitmap.Save(filePath, ImageFormat.Png);
+            return (rotatedBitmap.Width, rotatedBitmap.Height);
         }
     }
 }

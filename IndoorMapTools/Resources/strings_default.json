@@ -27,6 +27,7 @@
   "ReplicateFloorMessagePrefix": "Replicate this floor with the same layout by ",
   "ReplicateFloorMessagePostfix": " times",
   "PadCropMapImage": "Pad/Crop map image",
+  "InvalidPadCropErrorMessage": "The resulting image dimensions must be positive and within the supported range, and some of the original image must remain. Please check the padding/cropping values.",
   "ReplaceMapImage": "Replace map image",
   "ReplaceMapImageSizeUnmatchErrorMessage": "The dimensions of the new image do not match those of the existing image, so the operation cannot be completed.\nPlease use the [Pad/Crop map image] tool to align the image dimensions and try again.",
   "BatchRenameFloors": "Batch rename floors",

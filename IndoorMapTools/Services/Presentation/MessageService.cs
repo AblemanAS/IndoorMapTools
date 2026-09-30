@@ -24,8 +24,19 @@ namespace IndoorMapTools.Services.Presentation
 {
     internal sealed class MessageBoxService : Application.IMessageService
     {
+        public void ShowError(Exception exception, string context = null, string title = null)
+        {
+            string path = Infrastructure.Diagnostics.ExceptionLogWriter.TryWrite(exception, context, out string failure);
+            ShowError(UnhandledExceptionHandler.Describe(exception, context) + "\n\n" +
+                UnhandledExceptionHandler.DescribeLog(path, failure), title);
+        }
+
         public void ShowError(string message, string title = null)
-            => MessageBox.Show(GetFrontMostModalOwner(), message, title ?? "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        {
+            var owner = GetFrontMostModalOwner();
+            if(owner == null) MessageBox.Show(message, title ?? "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            else MessageBox.Show(owner, message, title ?? "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
 
         public void ShowInfo(string message, string title = null)
             => MessageBox.Show(GetFrontMostModalOwner(), message, title ?? "Info", MessageBoxButton.OK, MessageBoxImage.Information);

@@ -50,6 +50,9 @@
     <Content Include="config.ini"> <CopyToOutputDirectory>Always</CopyToOutputDirectory> </Content>
     <Content Include="strings.json"> <CopyToOutputDirectory>Always</CopyToOutputDirectory> </Content>
     <Content Include="srid"> <CopyToOutputDirectory>Always</CopyToOutputDirectory> </Content>
+    <Content Include="..\LICENSE.txt" Link="LICENSE.txt"> <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory> </Content>
+    <Content Include="..\NOTICE.txt" Link="NOTICE.txt"> <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory> </Content>
+    <Content Include="..\THIRD-PARTY LICENSES.txt" Link="THIRD-PARTY LICENSES.txt"> <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory> </Content>
     <Content Include="Resources\appicon.ico" />
   </ItemGroup>
   

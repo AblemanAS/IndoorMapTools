@@ -42,10 +42,13 @@ namespace IndoorMapTools.Services.Domain
             Building building = floor.ParentBuilding;
             for(int i = 0; i < replicationCount; i++)
             {
+                var reachable = floor.Reachable.Clone();
                 Floor newFloor = building.CreateFloor(EntityNamer.GetNumberedFloorName(namespaceMap), 
                     floor.MapImage, new Point(floor.LeftLongitude, floor.BottomLatitude));
                 newFloor.MapImagePPM = floor.MapImagePPM;
                 newFloor.MapImageRotation = floor.MapImageRotation;
+                newFloor.Height = floor.Height;
+                newFloor.Reachable = reachable;
                 foreach(Landmark lm in floor.Landmarks) CopyLandmarkToFloor(lm, newFloor, namespaceMap);
             }
         }
@@ -66,10 +69,11 @@ namespace IndoorMapTools.Services.Domain
             Floor oldFloor = target.ParentFloor;
             string entityName = EntityNamer.GetNumberedLandmarkName(namespaceMap, target.ParentGroup.Type);
             Landmark newLandmark = building.CreateLandmark(entityName, target.ParentGroup, newFloor, default);
+            newLandmark.AccessType = target.AccessType;
             newLandmark.Direction = target.Direction;
-            newLandmark.Outline = (Point[])target.Outline.Clone();
-
-            EntityCoordAligner.ProjectPolygonAcrossFloors(newLandmark.Outline, oldFloor, newFloor);
+            var outline = (Point[])target.Outline.Clone();
+            EntityCoordAligner.ProjectPolygonAcrossFloors(outline, oldFloor, newFloor);
+            newLandmark.Outline = outline;
         }
 
 

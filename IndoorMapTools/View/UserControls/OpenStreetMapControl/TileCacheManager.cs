@@ -35,7 +35,12 @@ namespace IndoorMapTools.OpenStreetMapControl
         private const int EXPIRATION_PERIOD = 7;
 
         public static TileCacheManager instance;
-        public static TileCacheManager Instance => instance ??= new TileCacheManager();
+        private static readonly object instanceLock = new();
+        private static readonly object[] tileLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+        public static TileCacheManager Instance
+        {
+            get { lock(instanceLock) return instance ??= new TileCacheManager(); }
+        }
 
         public TimeSpan ExpireAfter { get; set; } = TimeSpan.FromDays(EXPIRATION_PERIOD);
         private readonly string rootPath;
@@ -76,6 +81,22 @@ namespace IndoorMapTools.OpenStreetMapControl
         private string GetMetaPath(string sourceId, long x, long y, int z) =>
             GetTilePath(sourceId, x, y, z) + ".meta";
 
+        private static object GetTileLock(string path) =>
+            tileLocks[(StringComparer.OrdinalIgnoreCase.GetHashCode(path) & int.MaxValue) % tileLocks.Length];
+
+        private static string ImageHash(Stream stream)
+        {
+            using var sha = SHA256.Create();
+            return Convert.ToBase64String(sha.ComputeHash(stream));
+        }
+
+        private static TileMeta ReadMeta(string path)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return new JavaScriptSerializer().Deserialize<TileMeta>(reader.ReadToEnd());
+        }
+
         public bool TryLoadTile(string sourceId, long x, long y, int z, out BitmapImage image)
         {
             string tilePath = GetTilePath(sourceId, x, y, z);
@@ -87,16 +108,19 @@ namespace IndoorMapTools.OpenStreetMapControl
 
             try
             {
-                string json = File.ReadAllText(metaPath);
-                var meta = new JavaScriptSerializer().Deserialize<TileMeta>(json);
+                var meta = ReadMeta(metaPath);
                 if(DateTime.UtcNow - meta.DownloadedAt > ExpireAfter)
                     return false;
 
+                // Replacement may occur in another process; this handle keeps one complete image.
+                using var stream = new FileStream(tilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if(string.IsNullOrEmpty(meta.ImageHash) || ImageHash(stream) != meta.ImageHash)
+                    return false;
+                stream.Position = 0;
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-                bmp.UriSource = new Uri(tilePath);
+                bmp.StreamSource = stream;
                 bmp.EndInit();
                 bmp.Freeze();
                 image = bmp;
@@ -113,13 +137,42 @@ namespace IndoorMapTools.OpenStreetMapControl
             string tilePath = GetTilePath(sourceId, x, y, z);
             string metaPath = GetMetaPath(sourceId, x, y, z);
 
-            Directory.CreateDirectory(Path.GetDirectoryName(tilePath));
-            File.WriteAllBytes(tilePath, imageData);
-            SetTemporaryAttribute(tilePath);
+            lock(GetTileLock(tilePath))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(tilePath));
+                string suffix = "." + Guid.NewGuid().ToString("N") + ".tmp";
+                string pendingTile = tilePath + suffix, pendingMeta = metaPath + suffix;
+                try
+                {
+                    File.WriteAllBytes(pendingTile, imageData);
+                    using var data = new MemoryStream(imageData, false);
+                    var meta = new TileMeta { DownloadedAt = DateTime.UtcNow, ImageHash = ImageHash(data) };
+                    File.WriteAllText(pendingMeta, new JavaScriptSerializer().Serialize(meta));
+                    // The pair is not atomic. Readers reject an intermediate or mixed pair by hash.
+                    ReplaceCacheFile(pendingTile, tilePath);
+                    ReplaceCacheFile(pendingMeta, metaPath);
+                    SetTemporaryAttribute(tilePath);
+                    SetTemporaryAttribute(metaPath);
+                }
+                finally
+                {
+                    TryDelete(pendingTile);
+                    TryDelete(pendingMeta);
+                }
+            }
+        }
 
-            var meta = new TileMeta { DownloadedAt = DateTime.UtcNow };
-            File.WriteAllText(metaPath, new JavaScriptSerializer().Serialize(meta));
-            SetTemporaryAttribute(metaPath);
+        private static void ReplaceCacheFile(string source, string destination)
+        {
+            if(File.Exists(destination)) File.Replace(source, destination, null);
+            else File.Move(source, destination);
+        }
+
+        private static void TryDelete(string path)
+        {
+            try { File.Delete(path); }
+            catch(IOException) { }
+            catch(UnauthorizedAccessException) { }
         }
 
         public void CleanExpiredCache()
@@ -127,22 +180,31 @@ namespace IndoorMapTools.OpenStreetMapControl
             if(!Directory.Exists(rootPath))
                 return;
 
-            foreach(var metaFile in Directory.GetFiles(rootPath, "*.meta", SearchOption.AllDirectories))
+            string[] metaFiles;
+            try { metaFiles = Directory.GetFiles(rootPath, "*.meta", SearchOption.AllDirectories); }
+            catch(IOException) { return; }
+            catch(UnauthorizedAccessException) { return; }
+
+            foreach(var metaFile in metaFiles)
             {
-                try
+                string tilePath = metaFile.Substring(0, metaFile.Length - ".meta".Length);
+                lock(GetTileLock(tilePath))
                 {
-                    string json = File.ReadAllText(metaFile);
-                    var meta = new JavaScriptSerializer().Deserialize<TileMeta>(json);
-                    if(DateTime.UtcNow - meta.DownloadedAt > ExpireAfter)
+                    try
                     {
-                        string tilePath = metaFile.Replace(".meta", "");
-                        File.Delete(metaFile);
-                        File.Delete(tilePath);
+                        var meta = ReadMeta(metaFile);
+                        if(DateTime.UtcNow - meta.DownloadedAt > ExpireAfter)
+                        {
+                            File.Delete(metaFile);
+                            File.Delete(tilePath);
+                        }
                     }
-                }
-                catch
-                {
-                    File.Delete(metaFile);
+                    catch(IOException) { }
+                    catch(UnauthorizedAccessException) { }
+                    catch
+                    {
+                        TryDelete(metaFile);
+                    }
                 }
             }
         }
@@ -150,6 +212,7 @@ namespace IndoorMapTools.OpenStreetMapControl
         private class TileMeta
         {
             public DateTime DownloadedAt { get; set; }
+            public string ImageHash { get; set; }
         }
 
         // ===== Windows Temporary Attribute 설정 =====

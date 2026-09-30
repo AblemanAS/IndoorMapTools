@@ -53,7 +53,7 @@ namespace MapView.Controls
         }
         public static readonly DependencyProperty PolygonVisualProperty =
             DependencyProperty.Register(nameof(PolygonVisual), typeof(ObservableCollection<Point>), typeof(PolygonTool),
-                new FrameworkPropertyMetadata { BindsTwoWayByDefault = true, DefaultValue = new ObservableCollection<Point>()});
+                new FrameworkPropertyMetadata { BindsTwoWayByDefault = true });
 
 
         [Bindable(true)]
@@ -77,6 +77,7 @@ namespace MapView.Controls
 
         public PolygonTool()
         {
+            SetCurrentValue(PolygonVisualProperty, new ObservableCollection<Point>());
             DefaultCursor = Cursors.Cross;
             OnMouseMove = new MouseToolCommand(DrawCurrent);
             OnMouseLeftDown = new MouseToolCommand((e) => PolygonVisual.Add(e.Position));
@@ -119,7 +120,7 @@ namespace MapView.Controls
 
         private void DrawCurrent(MouseToolEventArgs e)
         {
-            if(!IsDrawing) return;
+            if(!IsDrawing || PolygonVisual.Count == 0) return;
 
             Point targetPos = e.Position;
 
@@ -148,7 +149,8 @@ namespace MapView.Controls
             if(PolygonVisual.Count < 4)
             {
                 PolygonVisual.Clear();
-                Array.ForEach(PolygonSource, e => PolygonVisual.Add(e));
+                if(PolygonSource != null)
+                    Array.ForEach(PolygonSource, e => PolygonVisual.Add(e));
             }
             else
             {

@@ -32,7 +32,7 @@ namespace IndoorMapTools.Services.Presentation
         private const string DEFAULT_STRINGS_PATH = "pack://application:,,,/Resources/strings_default.json"; // 기본 언어 경로
         private const string DEFAULT_CULTURE_CODE = "en-US"; // 기본 언어
         private const string STRING_RESOURCE_PREFIX = "strings."; // 문자열 리소스 접두어
-        private const string LOCAL_STRINGS_PATH = "strings.json"; // 추가 지역화 언어 경로
+        private static readonly string LOCAL_STRINGS_PATH = System.IO.Path.Combine(AppContext.BaseDirectory, "strings.json"); // 추가 지역화 언어 경로
 
         public IReadOnlyList<CultureInfo> AvailableCultures { get; private set; }
         public CultureInfo Culture

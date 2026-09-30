@@ -60,10 +60,39 @@ namespace IndoorMapTools.Algorithm
             var enc = new PngBitmapEncoder();
             enc.Frames.Add(BitmapFrame.Create(source));
             enc.Save(stream);
-            var bitmap = new Bitmap(stream);
-            bitmap.SetResolution(96, 96);
-
-            return bitmap;
+            using var decoded = new Bitmap(stream);
+            // Clone can retain the decoder's stream; copy pixels into independent storage.
+            var bitmap = new Bitmap(decoded.Width, decoded.Height, decoded.PixelFormat);
+            try
+            {
+                if((decoded.PixelFormat & PixelFormat.Indexed) != 0)
+                    bitmap.Palette = decoded.Palette;
+                var rect = new System.Drawing.Rectangle(0, 0, decoded.Width, decoded.Height);
+                var sourceData = decoded.LockBits(rect, ImageLockMode.ReadOnly, decoded.PixelFormat);
+                try
+                {
+                    var targetData = bitmap.LockBits(rect, ImageLockMode.WriteOnly, bitmap.PixelFormat);
+                    try
+                    {
+                        int rowBytes = checked((int)(((long)decoded.Width * System.Drawing.Image.GetPixelFormatSize(decoded.PixelFormat) + 7) / 8));
+                        var row = new byte[rowBytes];
+                        for(int y = 0; y < decoded.Height; y++)
+                        {
+                            Marshal.Copy(IntPtr.Add(sourceData.Scan0, checked(y * sourceData.Stride)), row, 0, rowBytes);
+                            Marshal.Copy(row, 0, IntPtr.Add(targetData.Scan0, checked(y * targetData.Stride)), rowBytes);
+                        }
+                    }
+                    finally { bitmap.UnlockBits(targetData); }
+                }
+                finally { decoded.UnlockBits(sourceData); }
+                bitmap.SetResolution(96, 96);
+                return bitmap;
+            }
+            catch
+            {
+                bitmap.Dispose();
+                throw;
+            }
         }
 
 
@@ -125,6 +154,8 @@ namespace IndoorMapTools.Algorithm
                 using var matrix = new Drawing2D.Matrix();
                 matrix.Translate((newWidth - bitmap.Width) / 2, (newHeight - bitmap.Height) / 2, Drawing2D.MatrixOrder.Append);
                 matrix.RotateAt((float)rotation, new System.Drawing.PointF(newWidth / 2, newHeight / 2), Drawing2D.MatrixOrder.Append);
+                // Keep the lower boundary fixed; ceiling padding belongs above the image.
+                matrix.Translate(0, rotatedImage.Height - newHeight, Drawing2D.MatrixOrder.Append);
                 g.Transform = matrix;
                 if(accurate)
                 {
@@ -266,7 +297,7 @@ namespace IndoorMapTools.Algorithm
             reachable.Lock();
             try
             {
-                int bufferSize = reachable.BackBufferStride * reachable.PixelHeight;
+                int bufferSize = checked(reachable.BackBufferStride * reachable.PixelHeight);
                 byte[] buffer = new byte[bufferSize];
                 Marshal.Copy(reachable.BackBuffer, buffer, 0, bufferSize);
                 return buffer;
@@ -280,7 +311,7 @@ namespace IndoorMapTools.Algorithm
             reachable.Lock();
             try
             {
-                int bufferSize = reachable.BackBufferStride * reachable.PixelHeight;
+                int bufferSize = checked(reachable.BackBufferStride * reachable.PixelHeight);
                 Marshal.Copy(buffer, 0, reachable.BackBuffer, bufferSize);
                 reachable.AddDirtyRect(new Int32Rect(0, 0, reachable.PixelWidth, reachable.PixelHeight));
             }
@@ -293,7 +324,7 @@ namespace IndoorMapTools.Algorithm
             reachable.Lock();
             try
             {
-                int bufferSize = reachable.BackBufferStride * reachable.PixelHeight;
+                int bufferSize = checked(reachable.BackBufferStride * reachable.PixelHeight);
                 unsafe { Buffer.MemoryCopy((void*)buffer, (void*)reachable.BackBuffer, bufferSize, bufferSize); }
                 reachable.AddDirtyRect(new Int32Rect(0, 0, reachable.PixelWidth, reachable.PixelHeight));
             }

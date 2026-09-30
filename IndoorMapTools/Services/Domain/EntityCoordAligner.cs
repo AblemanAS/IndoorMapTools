@@ -20,6 +20,7 @@ using IndoorMapTools.Algorithm;
 using IndoorMapTools.Model;
 using IndoorMapTools.Services.Infrastructure.GeoLocation;
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
 
@@ -61,17 +62,23 @@ namespace IndoorMapTools.Services.Domain
             var rotateTransform = new RotateTransform(-targetFloor.MapImageRotation);
             var vectorMeter = rotateTransform.Transform((Point)(new Vector(-left, -bottom) / targetFloor.MapImagePPM));
             Point translatedOffset = CoordTransformAlgorithms.TranslateWGSPoint(floorOffsetLonLat, vectorMeter.X, vectorMeter.Y);
-            targetFloor.LeftLongitude = translatedOffset.X;
-            targetFloor.BottomLatitude = translatedOffset.Y;
 
             // 랜드마크 및 Geofence Translation Matrix
             var translator = new System.Windows.Media.Matrix();
             translator.Translate(left, top);
 
-            // 랜드마크 수정
+            var outlines = new List<(Landmark Landmark, Point[] Points)>();
             foreach(Landmark lm in targetFloor.Landmarks)
-                for(int i = 0; i < lm.Outline.Length; i++)
-                    lm.Outline[i] = translator.Transform(lm.Outline[i]);
+            {
+                var outline = (Point[])lm.Outline.Clone();
+                for(int i = 0; i < outline.Length; i++)
+                    outline[i] = translator.Transform(outline[i]);
+                outlines.Add((lm, outline));
+            }
+
+            targetFloor.LeftLongitude = translatedOffset.X;
+            targetFloor.BottomLatitude = translatedOffset.Y;
+            foreach(var item in outlines) item.Landmark.Outline = item.Points;
         }
     }
 }

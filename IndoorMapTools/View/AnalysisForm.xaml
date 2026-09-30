@@ -209,7 +209,7 @@ limitations under the License.
                     <TextBlock Text="{DynamicResource strings.OGMCellSize}"/>
                     <TextBlock Text=" : "/>
                     <uc:EditableText Value="{Binding Model.ReachableResolution}" 
-                                     Postfix=" m²" Validator="PositiveDouble"/>
+                                     Postfix=" m" Validator="FinitePositiveDouble"/>
                 </StackPanel>
                 <CheckBox Margin="0,5,0,5" VerticalAlignment="Center"
                           Content="{DynamicResource strings.ConservativeOGMCellCheck}"

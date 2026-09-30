@@ -73,8 +73,8 @@ namespace IndoorMapTools.Algorithm
             // 참조 바이트 배열
             int imageWidth = grayImage.PixelWidth;
             int imageHeight = grayImage.PixelHeight;
-            int stride = (imageWidth + 63) & ~63;
-            byte[] grayArray = new byte[imageHeight * stride];
+            int stride = checked(imageWidth + 63) & ~63;
+            byte[] grayArray = new byte[checked(imageHeight * stride)];
             grayImage.CopyPixels(grayArray, stride, 0); // 원본 이미지로부터 데이터 미러
 
             // 우측 패딩 zero fill
@@ -1094,7 +1094,7 @@ namespace IndoorMapTools.Algorithm
             ulong tailBitMask = (tailBitsNum != 0) ? ulong.MaxValue << (64 - tailBitsNum) : 0;
             if(BitConverter.IsLittleEndian) tailBitMask = BinaryPrimitives.ReverseEndianness(tailBitMask);
 
-            var buffer = new byte[(wordCountInRow + 1) * 8 * height];   // 항상 1 Word 추가로 확보
+            var buffer = new byte[checked((wordCountInRow + 1) * 8 * height)];   // 항상 1 Word 추가로 확보
             reachable.CopyPixels(buffer, (wordCountInRow + 1) * 8, 0);  // 1 Word 추가로 복사
 
             ulong startWord, endWord;

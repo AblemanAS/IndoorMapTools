@@ -76,7 +76,7 @@ namespace IndoorMapTools.ViewModel
             {
                 if(!string.IsNullOrEmpty(e.PropertyName)) OnPropertyChanged(e.PropertyName);
                 if(e.PropertyName == nameof(BackgroundService.LastError) && bgSvc.LastError != null)
-                    msgSvc.ShowError(bgSvc.LastError.GetBaseException().Message);
+                    msgSvc.ShowError(bgSvc.LastError, bgSvc.TaskName);
             };
 
             strSvc.PropertyChanged += (sender, e) =>

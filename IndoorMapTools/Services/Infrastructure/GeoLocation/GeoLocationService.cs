@@ -27,8 +27,10 @@ namespace IndoorMapTools.Services.Infrastructure.GeoLocation
 {
     public class GeoLocationService
     {
-        private const string SRID_PATH = "srid";
+        private static readonly string SRID_PATH = System.IO.Path.Combine(AppContext.BaseDirectory, "srid");
         private const int MAX_EPSG = 65535;
+        private static readonly object initializationLock = new object();
+        private readonly object localSystemLock = new object();
 
         private int epsg = 0;
         private static ProjectionInfo globalSystem;
@@ -37,17 +39,20 @@ namespace IndoorMapTools.Services.Infrastructure.GeoLocation
 
         public GeoLocationService()
         {
-            if(globalSystem != null) return;
-            srids = SRIDReader.Load(SRID_PATH, MAX_EPSG);
+            lock(initializationLock)
+            {
+                if(globalSystem != null) return;
+                srids = SRIDReader.Load(SRID_PATH, MAX_EPSG);
 
-            // 이 부분에서 'System.IO.FileNotFoundException'(mscorlib.dll) 로드 예외 발생
-            // DotSpatial.Projections 초기화 시 XML Serialization 관련 dll 참조 오류이나,
-            // 본 프로젝트에서는 해당 기능을 전혀 사용하지 않으므로 무시해도 됨
-            Debug.WriteLine("=====================================================================================");
-            Debug.WriteLine("[INFO] The two FileNotFoundExceptions below are ignorable. (from mscorlib.dll)       ");
-            Debug.WriteLine("[INFO] Cause: DotSpatial.Projections XML Serializer scan   (Not used in this project)");
-            Debug.WriteLine("=====================================================================================");
-            globalSystem = ProjectionInfo.FromEsriString(srids[4326].WKT);
+                // 이 부분에서 'System.IO.FileNotFoundException'(mscorlib.dll) 로드 예외 발생
+                // DotSpatial.Projections 초기화 시 XML Serialization 관련 dll 참조 오류이나,
+                // 본 프로젝트에서는 해당 기능을 전혀 사용하지 않으므로 무시해도 됨
+                Debug.WriteLine("=====================================================================================");
+                Debug.WriteLine("[INFO] The two FileNotFoundExceptions below are ignorable. (from mscorlib.dll)       ");
+                Debug.WriteLine("[INFO] Cause: DotSpatial.Projections XML Serializer scan   (Not used in this project)");
+                Debug.WriteLine("=====================================================================================");
+                globalSystem = ProjectionInfo.FromEsriString(srids[4326].WKT);
+            }
         }
 
         public string ToName(int epsg) => srids[epsg].Name;
@@ -57,11 +62,20 @@ namespace IndoorMapTools.Services.Infrastructure.GeoLocation
         /// EPSG 코드에 해당하는 지역 미터 좌표계를 다시 로드합니다.
         /// </summary>
         /// <param name="epsg">지역 미터 좌표계의 EPSG 코드</param>
-        private void ReloadLocalSystem(int epsg)
+        private ProjectionInfo GetLocalSystem(int epsg)
         {
-            if(epsg < 0 || epsg >= srids.Length || this.epsg == epsg) return;
-            this.epsg = epsg;
-            localSystem = ProjectionInfo.FromEsriString(srids[epsg].WKT);
+            lock(localSystemLock)
+            {
+                if(epsg < 0 || epsg >= srids.Length || string.IsNullOrWhiteSpace(srids[epsg].WKT))
+                    throw new ArgumentOutOfRangeException(nameof(epsg), "The coordinate system is not available.");
+                if(localSystem == null || this.epsg != epsg)
+                {
+                    var system = ProjectionInfo.FromEsriString(srids[epsg].WKT);
+                    localSystem = system;
+                    this.epsg = epsg;
+                }
+                return localSystem;
+            }
         }
 
         /// <summary>
@@ -114,29 +128,29 @@ namespace IndoorMapTools.Services.Infrastructure.GeoLocation
 
         public Point ProjectToLocalSystem(Point lonlat, int epsg)
         {
-            if(this.epsg != epsg) ReloadLocalSystem(epsg);
-            return Project(lonlat, globalSystem, localSystem);
+            var system = GetLocalSystem(epsg);
+            return Project(lonlat, globalSystem, system);
         }
 
 
         public Point[] ProjectToLocalSystem(ICollection<Point> lonlats, int epsg)
         {
-            if(this.epsg != epsg) ReloadLocalSystem(epsg);
-            return Project(lonlats, globalSystem, localSystem);
+            var system = GetLocalSystem(epsg);
+            return Project(lonlats, globalSystem, system);
         }
 
 
         public Point ProjectToGlobalSystem(Point meter, int epsg)
         {
-            if(this.epsg != epsg) ReloadLocalSystem(epsg);
-            return Project(meter, localSystem, globalSystem);
+            var system = GetLocalSystem(epsg);
+            return Project(meter, system, globalSystem);
         }
 
 
         public Point[] ProjectToGlobalSystem(ICollection<Point> lonlats, int epsg)
         {
-            if(this.epsg != epsg) ReloadLocalSystem(epsg);
-            return Project(lonlats, localSystem, globalSystem);
+            var system = GetLocalSystem(epsg);
+            return Project(lonlats, system, globalSystem);
         }
 
 

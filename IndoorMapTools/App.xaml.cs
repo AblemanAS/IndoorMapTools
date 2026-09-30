@@ -30,6 +30,13 @@ namespace IndoorMapTools
 {
     public partial class App : Application
     {
+        private readonly Services.Presentation.UnhandledExceptionHandler exceptionHandler;
+
+        public App()
+        {
+            exceptionHandler = new Services.Presentation.UnhandledExceptionHandler(this);
+        }
+
         private const string INI_PATH = "config.ini";
         private const string INI_APP_OPEN_STREET_MAP = "OpenStreetMap";
         private const string INI_KEY_TILE_SOURCE_URL = "tile_src_url";

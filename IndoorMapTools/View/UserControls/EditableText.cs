@@ -71,7 +71,7 @@ namespace IndoorMapTools.View.UserControls
 
 
 
-        public enum ValidationType { None, Name, Int, Natural, Float, PositiveFloat, Double, PositiveDouble }
+        public enum ValidationType { None, Name, Int, Natural, Float, PositiveFloat, Double, PositiveDouble, FinitePositiveDouble }
         public ValidationType Validator { get; set; } = ValidationType.None;
 
         private readonly TextBlock mainTextBlock;
@@ -192,6 +192,7 @@ namespace IndoorMapTools.View.UserControls
                 ValidationType.PositiveFloat =>     proc(float.TryParse(text, out var resPF) && resPF >= 0f, resPF),
                 ValidationType.Double =>            proc(double.TryParse(text, out var resD), resD),
                 ValidationType.PositiveDouble =>    proc(double.TryParse(text, out var resPD) && resPD >= 0.0, resPD),
+                ValidationType.FinitePositiveDouble => proc(double.TryParse(text, out var resFPD) && resFPD > 0.0 && !double.IsInfinity(resFPD), resFPD),
                 _ => false
             };
 
@@ -280,6 +281,7 @@ namespace IndoorMapTools.View.UserControls
 
                 case ValidationType.PositiveFloat:
                 case ValidationType.PositiveDouble:
+                case ValidationType.FinitePositiveDouble:
                     foreach(char ch in e.Text)
                         if(!char.IsDigit(ch) && !(ch == '.'))
                             e.Handled = true;

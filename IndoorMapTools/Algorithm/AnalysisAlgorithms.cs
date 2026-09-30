@@ -52,6 +52,17 @@ namespace IndoorMapTools.Algorithm
         public static Dictionary<Floor, List<System.Drawing.Bitmap>> GenerateAndSegmentOGM(IReadOnlyList<Floor> floors,
             double reachableResolution, bool conservativeCellValidation, IProgress<int> progressCb = null)
         {
+            if(!(reachableResolution > 0) || double.IsInfinity(reachableResolution))
+                throw new ArgumentOutOfRangeException(nameof(reachableResolution), "Cell size must be finite and greater than zero.");
+            foreach(var floor in floors)
+            {
+                if(!(floor.MapImagePPM > 0) || double.IsInfinity(floor.MapImagePPM))
+                    throw new ArgumentException("Floor '" + floor.Name + "' must have a finite PPM greater than zero.", nameof(floors));
+                double scale = 1.0 / reachableResolution / floor.MapImagePPM;
+                if(!(scale > 0) || double.IsInfinity(scale))
+                    throw new ArgumentException("Floor '" + floor.Name + "' has an unrepresentable OGM scale.", nameof(floors));
+            }
+
             var ogmSegmentsArray = new List<System.Drawing.Bitmap>[floors.Count];
 
             // 누적식 진행률 박스 생성
@@ -266,7 +277,7 @@ namespace IndoorMapTools.Algorithm
         public static Dictionary<Landmark, Area> CoupleLandmarksToAreas(IReadOnlyList<KeyValuePair<Floor, List<Area>>> areas,
             IReadOnlyDictionary<Floor, Matrix> transformers, double reachableResolution)
         {
-            if(areas.Count == 0) return null;
+            if(areas.Count == 0) return new Dictionary<Landmark, Area>();
 
             // 각 층별 랜드마크 수 및 Landmark Area kvpair array 생성 
             int floorCount = areas.Count;
@@ -346,7 +357,7 @@ namespace IndoorMapTools.Algorithm
         public static Dictionary<Landmark, GraphNode> GenerateGraphNodes(IReadOnlyDictionary<Landmark, Area> landmarkToArea)
         {
             int landmarkCount = landmarkToArea.Count;
-            if(landmarkCount == 0) return null;
+            if(landmarkCount == 0) return new Dictionary<Landmark, GraphNode>();
 
             // 랜드마크 순회용 열거자 생성 및 빌딩, 층, 그룹 참조 변수 생성
             var landmarks = landmarkToArea.Keys;
@@ -399,6 +410,8 @@ namespace IndoorMapTools.Algorithm
                         if(curLandmark == otherlandmark) continue; // 나 자신은 제외
                         if(isClusterDirected && otherlandmark.AccessType == -1) continue; // 진입만 가능할 경우 제외
                         if(!landmarkToNode.TryGetValue(otherlandmark, out var otherNode)) continue; // Node 없으면 패스
+                        // Same-area edges were already added above, regardless of access direction.
+                        if(otherNode.Floor == curNode.Floor && otherNode.Area == curNode.Area) continue;
                         curNode.Children.Add(otherNode); // 자식 추가
                     }
                 }
@@ -410,7 +423,7 @@ namespace IndoorMapTools.Algorithm
             IReadOnlyList<Area> areas, IReadOnlyDictionary<Landmark, GraphNode> landmarkToNode)
         {
             // Reachability 클러스터링 (BFS, lower index wins)
-            var reachableClustersConcBag = new ConcurrentBag<GraphNode>(); // 클러스터들
+            var reachableClustersConcBag = new ConcurrentBag<(int Index, GraphNode Node)>(); // 클러스터들
 
             Parallel.For(0, landmarks.Count, i =>
             {
@@ -444,11 +457,13 @@ namespace IndoorMapTools.Algorithm
                 }
 
                 // 최종 승리 시 클러스터로 추가
-                if(!isLoser) reachableClustersConcBag.Add(rootNode);
+                if(!isLoser) reachableClustersConcBag.Add((i, rootNode));
             });
 
             var reachableClusters = new List<GraphNode>(reachableClustersConcBag.Count);
-            foreach(var curNode in reachableClustersConcBag) reachableClusters.Add(curNode); // 클러스터들에 추가
+            // Preserve input order (including entrance priority), independent of worker completion.
+            foreach(var entry in reachableClustersConcBag.OrderBy(entry => entry.Index))
+                reachableClusters.Add(entry.Node);
 
             // Landmark 연결되지 않은 ReachableArea는 따로 GraphNode 클러스터로 추가
             foreach(Area curArea in areas)
