@@ -98,23 +98,28 @@ limitations under the License.
         </uc:SelectorControl>
 
         <mv:MapView.KeyActivationTools>
-            <mv:MouseTool ActivationKey="LeftCtrl" DefaultCursor="{DynamicResource MarkCursor}"
+            <mv:MouseTool ActivationKey="Q" DefaultCursor="{DynamicResource MarkCursor}"
                           OnMouseLeftDrag="{Binding MarkCommand, Converter={cvt:MouseToolPosition}}"/>
-            <mv:MouseTool ActivationKey="LeftAlt" DefaultCursor="{DynamicResource UnmarkCursor}"
+            <mv:MouseTool ActivationKey="A" DefaultCursor="{DynamicResource UnmarkCursor}"
                           OnMouseLeftDrag="{Binding UnmarkCommand, Converter={cvt:MouseToolPosition}}"/>
-            <mv:MouseTool ActivationKey="LeftShift" DefaultCursor="Cross" DragBoxEnabled="True"
+            <mv:BrushTool x:Name="reachableBrush" ActivationKey="W" Target="{Binding ElementName=mapView}"
+                          OnStroke="{Binding BrushMarkCommand}"/>
+            <mv:BrushTool ActivationKey="S" Target="{Binding ElementName=mapView}"
+                          SizeIndex="{Binding SizeIndex, ElementName=reachableBrush, Mode=TwoWay}"
+                          OnStroke="{Binding BrushUnmarkCommand}"/>
+            <mv:MouseTool ActivationKey="E" DefaultCursor="Cross" DragBoxEnabled="True"
                           OnMouseLeftUp="{Binding RegionmarkCommand, Converter={cvt:MouseToolDragBox}}"/>
-            <mv:MouseTool ActivationKey="Z" DefaultCursor="Cross" DragBoxEnabled="True"
+            <mv:MouseTool ActivationKey="D" DefaultCursor="Cross" DragBoxEnabled="True"
                           OnMouseLeftUp="{Binding RegionUnmarkCommand, Converter={cvt:MouseToolDragBox}}"/>
-            <mv:MouseTool ActivationKey="Q" ToolName="Stair" DefaultCursor="{DynamicResource StairCursor}"
+            <mv:MouseTool ActivationKey="D1" ToolName="Stair" DefaultCursor="{DynamicResource StairCursor}"
                           OnMouseLeftDown="{Binding LocateStairCommand, Converter={cvt:MouseToolPosition}}"/>
-            <mv:MouseTool ActivationKey="W" ToolName="Elevator" DefaultCursor="{DynamicResource ElevatorCursor}"
+            <mv:MouseTool ActivationKey="D2" ToolName="Elevator" DefaultCursor="{DynamicResource ElevatorCursor}"
                           OnMouseLeftDown="{Binding LocateElevatorCommand, Converter={cvt:MouseToolPosition}}"/>
-            <mv:MouseTool ActivationKey="E" ToolName="Escalator" DefaultCursor="{DynamicResource EscalatorCursor}"
+            <mv:MouseTool ActivationKey="D3" ToolName="Escalator" DefaultCursor="{DynamicResource EscalatorCursor}"
                           OnMouseLeftDown="{Binding LocateEscalatorCommand, Converter={cvt:MouseToolPosition}}"/>
-            <mv:MouseTool ActivationKey="R" ToolName="Entrance" DefaultCursor="{DynamicResource EntranceCursor}"
+            <mv:MouseTool ActivationKey="D4" ToolName="Entrance" DefaultCursor="{DynamicResource EntranceCursor}"
                           OnMouseLeftDown="{Binding LocateEntranceCommand, Converter={cvt:MouseToolPosition}}"/>
-            <mv:MouseTool ActivationKey="T" ToolName="Station" DefaultCursor="{DynamicResource StationCursor}"
+            <mv:MouseTool ActivationKey="D5" ToolName="Station" DefaultCursor="{DynamicResource StationCursor}"
                           OnMouseLeftDown="{Binding LocateStationCommand, Converter={cvt:MouseToolPosition}}"/>
         </mv:MapView.KeyActivationTools>
     </mv:MapView>

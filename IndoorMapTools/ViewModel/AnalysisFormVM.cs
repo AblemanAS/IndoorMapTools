@@ -37,9 +37,6 @@ namespace IndoorMapTools.ViewModel
         private readonly BackgroundService bgSvc;
         private readonly IResourceStringService strSvc;
 
-        // 솔버 정의
-        private readonly IFGASolver fgaSolver = new TSPSolver();
-
         // 데이터 영역
         [ObservableProperty] private Project model;
         [ObservableProperty] private AnalysisResult result;
@@ -195,6 +192,11 @@ namespace IndoorMapTools.ViewModel
         [RelayCommand] private void AnalyzeReachability()
         {
             if(bgSvc.IsBusy || Model == null) return;
+
+            // Snapshot the setting on the UI thread; an active analysis keeps its own solver.
+            int maxPasses = Application.Current?.TryFindResource("FgaTwoOptMaxPasses") is int configured
+                ? configured : TSPSolver.DefaultTwoOptMaxPasses;
+            IFGASolver fgaSolver = new TSPSolver(maxPasses);
 
             ClearAnalysisResult();
             var generation = analysisGeneration;

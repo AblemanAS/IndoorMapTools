@@ -122,6 +122,97 @@ namespace IndoorMapTools.Algorithm
         }
 
 
+        /// <summary>Marks pixel centers covered by a circular brush swept along a segment, in image pixels.</summary>
+        public static void BrushMark(WriteableBitmap reachable, bool bitSet, Point start, Point end, double radius)
+        {
+            if(reachable == null) throw new ArgumentNullException(nameof(reachable));
+            if(reachable.Format != PixelFormats.Indexed1)
+                throw new ArgumentException("An Indexed1 Reachable bitmap is required.", nameof(reachable));
+            if(!Finite(start.X) || !Finite(start.Y) || !Finite(end.X) || !Finite(end.Y) ||
+                !Finite(radius) || radius <= 0)
+                throw new ArgumentException("Brush coordinates and radius must be finite, with a positive radius.");
+
+            double dx = end.X - start.X, dy = end.Y - start.Y;
+            double length = Math.Sqrt(dx * dx + dy * dy);
+            if(!Finite(length) || !Finite(radius * radius))
+                throw new ArgumentException("Brush geometry exceeds the supported numeric range.");
+            double ux = length == 0 ? 0 : dx / length;
+            double uy = length == 0 ? 0 : dy / length;
+            int top = (int)Math.Max(0, Math.Min(reachable.PixelHeight,
+                Math.Ceiling(Math.Min(start.Y, end.Y) - radius - 0.5)));
+            int bottom = (int)Math.Max(-1, Math.Min(reachable.PixelHeight - 1,
+                Math.Floor(Math.Max(start.Y, end.Y) + radius - 0.5)));
+            if(top > bottom) return;
+
+            int dirtyLeft = reachable.PixelWidth, dirtyRight = -1, dirtyTop = bottom, dirtyBottom = top;
+            reachable.Lock();
+            try
+            {
+                unsafe
+                {
+                    byte* buffer = (byte*)reachable.BackBuffer.ToPointer();
+                    for(int y = top; y <= bottom; y++)
+                    {
+                        double py = y + 0.5;
+                        double left = double.PositiveInfinity, right = double.NegativeInfinity;
+                        IncludeCircle(start); IncludeCircle(end);
+                        // The swept disk is the union of its end disks and connecting rectangle.
+                        if(length > 0)
+                        {
+                            var a = new Point(start.X - uy * radius, start.Y + ux * radius);
+                            var b = new Point(end.X - uy * radius, end.Y + ux * radius);
+                            var c = new Point(end.X + uy * radius, end.Y - ux * radius);
+                            var d = new Point(start.X + uy * radius, start.Y - ux * radius);
+                            Edge(a, b); Edge(b, c); Edge(c, d); Edge(d, a);
+                        }
+                        if(left > right) continue;
+                        int first = (int)Math.Max(0, Math.Min(reachable.PixelWidth, Math.Ceiling(left - 0.5)));
+                        int last = (int)Math.Max(-1, Math.Min(reachable.PixelWidth - 1, Math.Floor(right - 0.5)));
+                        if(first > last) continue;
+                        int row = y * reachable.BackBufferStride;
+                        for(int xb = first / 8; xb <= last / 8; xb++)
+                        {
+                            byte mask = 255;
+                            if(xb == first / 8) mask &= (byte)(255 >> (first & 7));
+                            if(xb == last / 8) mask &= (byte)(255 << (7 - (last & 7)));
+                            byte old = buffer[row + xb];
+                            byte value = bitSet ? (byte)(old | mask) : (byte)(old & ~mask);
+                            if(old == value) continue;
+                            buffer[row + xb] = value;
+                            dirtyLeft = Math.Min(dirtyLeft, first); dirtyRight = Math.Max(dirtyRight, last);
+                            dirtyTop = Math.Min(dirtyTop, y); dirtyBottom = Math.Max(dirtyBottom, y);
+                        }
+
+                        void IncludeCircle(Point center)
+                        {
+                            double delta = py - center.Y;
+                            if(Math.Abs(delta) > radius) return;
+                            double half = Math.Sqrt(Math.Max(0, radius * radius - delta * delta));
+                            left = Math.Min(left, center.X - half); right = Math.Max(right, center.X + half);
+                        }
+                        void Edge(Point p, Point q)
+                        {
+                            if(py < Math.Min(p.Y, q.Y) || py > Math.Max(p.Y, q.Y)) return;
+                            if(p.Y == q.Y)
+                            { left = Math.Min(left, Math.Min(p.X, q.X)); right = Math.Max(right, Math.Max(p.X, q.X)); }
+                            else
+                            {
+                                double x = p.X + (py - p.Y) / (q.Y - p.Y) * (q.X - p.X);
+                                left = Math.Min(left, x); right = Math.Max(right, x);
+                            }
+                        }
+                    }
+                }
+                if(dirtyRight >= dirtyLeft)
+                    reachable.AddDirtyRect(new Int32Rect(dirtyLeft, dirtyTop,
+                        dirtyRight - dirtyLeft + 1, dirtyBottom - dirtyTop + 1));
+            }
+            finally { reachable.Unlock(); }
+        }
+
+        private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+
         //private enum FloodFillPhase { BitHead, ByteHead, Body, ByteTail, BitTail, Finished }
 
         // TODO : Vector의 Count 32, 16, fallback 기준으로 각각 짜야 함

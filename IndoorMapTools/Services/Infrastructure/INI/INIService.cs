@@ -17,6 +17,8 @@ limitations under the License.
 ********************************************************************************/
 
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -39,6 +41,34 @@ namespace IndoorMapTools.Services.Infrastructure.INI
                 return builder.ToString();
             return null;
         }
+
+        /// <summary>Writes the supplied keys without replacing the section. I/O failure may leave earlier keys written.</summary>
+        public void WriteValues(string appName, IDictionary<string, string> values)
+        {
+            if(string.IsNullOrWhiteSpace(appName) || appName.IndexOfAny(new[] { '\0', '\r', '\n', '[', ']' }) >= 0)
+                throw new ArgumentException("A valid INI section name is required.", nameof(appName));
+            if(values == null) throw new ArgumentNullException(nameof(values));
+
+            var entries = new List<KeyValuePair<string, string>>(values);
+            // Validate the complete batch first; null has deletion semantics in the native API.
+            foreach(var entry in entries)
+            {
+                if(string.IsNullOrWhiteSpace(entry.Key) || entry.Key.TrimStart().StartsWith(";") ||
+                    entry.Key.IndexOfAny(new[] { '\0', '\r', '\n', '=', '[', ']' }) >= 0)
+                    throw new ArgumentException("A valid INI key name is required.", nameof(values));
+                if(entry.Value == null || entry.Value.IndexOfAny(new[] { '\0', '\r', '\n' }) >= 0)
+                    throw new ArgumentException("INI values must be non-null, single-line strings.", nameof(values));
+            }
+
+            foreach(var entry in entries)
+                if(!WritePrivateProfileString(appName, entry.Key, entry.Value, path))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to write INI settings.");
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool WritePrivateProfileString(string lpAppName, string lpKeyName,
+            string lpString, string lpFileName);
 
         [DllImport("kernel32.dll")]
         private static extern uint GetPrivateProfileString(string lpAppName, string lpKeyName,

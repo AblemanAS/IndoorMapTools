@@ -34,6 +34,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Map = Microsoft.Maps.MapControl.WPF.Map;
 using Microsoft.Maps.MapControl.WPF.Core;
 using MapView.Controls;
@@ -72,9 +73,29 @@ namespace IndoorMapTools.OpenStreetMapControl
         private static void OnAlternativeTileSourceURLChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             var instance = (OSMControl)d;
-            instance.tileLayer.Configure(instance.AltTileSourceURL ?? MAP_TILE_SOURCE_URL,
-                instance.TileSourceHeaders, instance.TileZoomOffset, instance.TileMinZoom, instance.TileMaxZoom);
-            instance.InvalidateVisual();
+            if(instance.tileReloadPending) return;
+            instance.tileReloadPending = true;
+            instance.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                instance.tileReloadPending = false;
+                instance.ReloadTileLayer();
+            }));
+        }
+
+        private void ReloadTileLayer()
+        {
+            string url = AltTileSourceURL ?? MAP_TILE_SOURCE_URL;
+            string sourceId = TileCacheManager.CreateSourceId(url, TileSourceHeaders,
+                TileZoomOffset, TileMinZoom, TileMaxZoom);
+            if(sourceId == tileLayer.SourceId) return;
+
+            int index = Children.IndexOf(tileLayer);
+            if(index < 0) return;
+            var replacement = new OSMTileLayer();
+            replacement.Configure(url, TileSourceHeaders, TileZoomOffset, TileMinZoom, TileMaxZoom);
+            Children.Insert(index, replacement);
+            Children.Remove(tileLayer);
+            tileLayer = replacement;
         }
 
         public IReadOnlyDictionary<string, string> TileSourceHeaders
@@ -191,7 +212,8 @@ namespace IndoorMapTools.OpenStreetMapControl
         public Cursor ungrabCursor;
         public Cursor UngrabCursor { get => ungrabCursor; set { ungrabCursor = value;  Cursor = ungrabCursor; } }
 
-        private readonly OSMTileLayer tileLayer;
+        private OSMTileLayer tileLayer;
+        private bool tileReloadPending;
         private readonly MapPolygon outlinePolygon;
 
 
@@ -371,6 +393,7 @@ namespace IndoorMapTools.OpenStreetMapControl
             private static readonly string osmSourceId = TileCacheManager.CreateSourceId(
                 MAP_TILE_SOURCE_URL, null, 0, 0, MAX_OSM_ZOOM_SUPPORTED);
             private string sourceId = osmSourceId;
+            public string SourceId => sourceId;
 
             public void Configure(string url, IReadOnlyDictionary<string, string> requestHeaders,
                 int offset, int minimum, int maximum)

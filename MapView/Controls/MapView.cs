@@ -219,6 +219,9 @@ namespace MapView.Controls
         protected override void OnPreviewMouseWheel(MouseWheelEventArgs e)
         {
             if(MapImageSource == null) return;
+            var command = ActiveTool?.OnMouseWheel;
+            if(command?.CanExecute(e) == true) command.Execute(e);
+            if(e.Handled) return;
             SetCurrentValue(ZoomProperty, Zoom + (e.Delta > 0 ? 1 : -1));
         }
 

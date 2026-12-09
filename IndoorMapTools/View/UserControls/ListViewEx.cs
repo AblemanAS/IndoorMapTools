@@ -55,16 +55,39 @@ namespace IndoorMapTools.View.UserControls
         protected override void OnItemTemplateChanged(DataTemplate oldItemTemplate, DataTemplate newItemTemplate)
             => gridViewColumn.CellTemplate = newItemTemplate;
 
+        public BindingBase ItemDeleteCommandBinding { get; set; }
+
         protected override void OnPreviewKeyDown(KeyEventArgs e)
         {
             base.OnPreviewKeyDown(e);
-            if(e.Key == Key.Delete && ReorderedItem == null)
+            if(!e.Handled && e.Key == Key.Delete && ReorderedItem == null)
             {
-                foreach(var selectedItem in new List<object>((IList<object>)SelectedItems))
+                var commands = new List<ICommand>();
+                var probe = new FrameworkElement();
+                try
                 {
-                    var selectedContainer = (EnhancedListViewItem)ItemContainerGenerator.ContainerFromItem(selectedItem);
-                    selectedContainer.DeleteCommand?.Execute(null);
+                    foreach(var selectedItem in new List<object>((IList<object>)SelectedItems))
+                    {
+                        ICommand command;
+                        if(ItemDeleteCommandBinding != null)
+                        {
+                            probe.DataContext = selectedItem;
+                            BindingOperations.SetBinding(probe, EnhancedListViewItem.DeleteCommandProperty, ItemDeleteCommandBinding);
+                            probe.GetBindingExpression(EnhancedListViewItem.DeleteCommandProperty)?.UpdateTarget();
+                            command = (ICommand)probe.GetValue(EnhancedListViewItem.DeleteCommandProperty);
+                            BindingOperations.ClearBinding(probe, EnhancedListViewItem.DeleteCommandProperty);
+                        }
+                        else
+                            command = (ItemContainerGenerator.ContainerFromItem(selectedItem) as EnhancedListViewItem)?.DeleteCommand;
+                        if(command != null) commands.Add(command);
+                    }
                 }
+                finally { BindingOperations.ClearAllBindings(probe); probe.DataContext = null; }
+                if(commands.Count == 0) return;
+                e.Handled = true;
+                // Resolve commands before deletion changes selection and recycles containers.
+                foreach(var command in commands)
+                    if(command.CanExecute(null)) command.Execute(null);
             }
         }
         

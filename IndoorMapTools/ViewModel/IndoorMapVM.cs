@@ -174,6 +174,10 @@ namespace IndoorMapTools.ViewModel
             => ReachableAlgorithms.RegionMark(MapViewModel.Reachable, true, dragBox);
         [RelayCommand] private void RegionUnmark(Rect dragBox) 
             => ReachableAlgorithms.RegionMark(MapViewModel.Reachable, false, dragBox);
+        [RelayCommand] private void BrushMark(MapView.Controls.BrushStrokeEventArgs stroke)
+            => ReachableAlgorithms.BrushMark(MapViewModel.Reachable, true, stroke.Start, stroke.End, stroke.Radius);
+        [RelayCommand] private void BrushUnmark(MapView.Controls.BrushStrokeEventArgs stroke)
+            => ReachableAlgorithms.BrushMark(MapViewModel.Reachable, false, stroke.Start, stroke.End, stroke.Radius);
         [RelayCommand] private void LocateStair(Point position) => SelectedMapViewItem = EntityOrganizer.LocateLandmark(
             LandmarkType.Stair, MapViewModel, position, TreeViewModel.ParentProject.Namespace);
         [RelayCommand] private void LocateElevator(Point position) => SelectedMapViewItem = EntityOrganizer.LocateLandmark(

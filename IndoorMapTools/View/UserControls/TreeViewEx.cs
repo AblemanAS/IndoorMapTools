@@ -104,6 +104,7 @@ namespace IndoorMapTools.View.UserControls
         {
             base.OnMouseLeave(e);
             if(Mouse.LeftButton != MouseButtonState.Pressed) return;    // 좌클릭 드래그 중이 아니면 return
+            if(owner == null) return;
             if(this != owner.DragStartItem) return;                     // 처음 클릭한 Item이 아니면 return
             if(!CanBeChild) return;
 
@@ -121,8 +122,10 @@ namespace IndoorMapTools.View.UserControls
             data.SetData(typeof(TreeViewItemEx), this);
             SetCurrentValue(IsSelectedProperty, true); // source selection을 확정
 
+            // Regrouping can unload this container before the drag loop returns.
+            var dragOwner = owner;
             try { DragDrop.DoDragDrop(this, data, DragDropEffects.Move); }
-            finally { EndDrag(); }
+            finally { EndDrag(dragOwner); }
         }
 
 
@@ -131,7 +134,9 @@ namespace IndoorMapTools.View.UserControls
             base.OnDragOver(e);
             if(owner == null) return;
             bool acceptable = CanBeParent && e.Data.GetDataPresent(typeof(TreeViewItemEx)) &&
-                ReferenceEquals(e.Data.GetData(typeof(TreeViewEx)), owner);
+                ReferenceEquals(e.Data.GetData(typeof(TreeViewEx)), owner) &&
+                e.Data.GetData(typeof(TreeViewItemEx)) is TreeViewItemEx source && source.IsLoaded &&
+                source.JoinCommand?.CanExecute(DataContext) == true;
             e.Effects = acceptable ? DragDropEffects.Move : DragDropEffects.None;
             owner.CurrentDropTarget = acceptable ? this : null;
             e.Handled = true;
@@ -147,7 +152,14 @@ namespace IndoorMapTools.View.UserControls
             if(!ReferenceEquals(e.Data.GetData(typeof(TreeViewEx)), owner)) return;
             if(!e.Data.GetDataPresent(typeof(TreeViewItemEx))) return;
             if(e.Data.GetData(typeof(TreeViewItemEx)) is not TreeViewItemEx source || !source.IsLoaded) return;
-            source.JoinCommand?.Execute(DataContext);
+            var command = source.JoinCommand;
+            if(command?.CanExecute(DataContext) != true)
+            {
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+            command.Execute(DataContext);
             e.Handled = true;
         }
 
@@ -172,15 +184,21 @@ namespace IndoorMapTools.View.UserControls
         protected override void OnPreviewKeyDown(KeyEventArgs e)
         {
             base.OnPreviewKeyDown(e);
-            if(e.Key == Key.Delete && e.Source is TreeViewItemEx item)
-                item.DeleteCommand?.Execute(null);
+            if(e.Handled || e.Key != Key.Delete || !ReferenceEquals(e.Source, this)) return;
+            var command = DeleteCommand;
+            if(command == null) return;
+            // Preview events visit ancestors first; only the source item owns deletion.
+            e.Handled = true;
+            if(command.CanExecute(null)) command.Execute(null);
         }
 
 
-        private void EndDrag()
+        private void EndDrag(TreeViewEx dragOwner = null)
         {
-            owner.CurrentDropTarget = null;
-            owner.DragStartItem = null;
+            var tree = dragOwner ?? owner;
+            if(tree == null) return;
+            tree.CurrentDropTarget = null;
+            tree.DragStartItem = null;
         }
 
 
@@ -266,14 +284,25 @@ namespace IndoorMapTools.View.UserControls
         protected static async void OnSelectedItemChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if(d is not TreeViewEx instance) return;
+            int request = ++instance.selectionRequest;
+            if(e.NewValue == null)
+            {
+                if(instance.selectedContainer != null && instance.selectedContainer.TryGetTarget(out var container)
+                    && container.IsSelected)
+                    container.SetCurrentValue(TreeViewItem.IsSelectedProperty, false);
+                return;
+            }
             if(((TreeView)instance).SelectedItem == instance.SelectedItem) return;
-            await SelectItemAsync(instance, e.NewValue);
+            try { await SelectItemAsync(instance, e.NewValue, request); }
+            catch(InvalidOperationException) when(request != instance.selectionRequest) { }
         }
 
+        private int selectionRequest;
+        private WeakReference<TreeViewItemEx> selectedContainer;
         private int restGetContainerRetry;
 
         // 선택된 item 찾아서 Expand, BringIntoView
-        private static async Task SelectItemAsync(TreeViewEx instance, object newValue)
+        private static async Task SelectItemAsync(TreeViewEx instance, object newValue, int request)
         {
             instance.restGetContainerRetry = MAX_GETCONTAINER_RETRY;
             var childSelector = instance.ChildSelector;
@@ -283,7 +312,7 @@ namespace IndoorMapTools.View.UserControls
                 await SearchContainerInModelTreeAsync(instance, newValue, childSelector) :
                 await SearchContainerInViewTreeAsync(instance, newValue);
 
-            if(targetContainer != null)
+            if(targetContainer != null && request == instance.selectionRequest)
             {
                 targetContainer.BringIntoView();
                 targetContainer.IsSelected = true;
@@ -299,6 +328,11 @@ namespace IndoorMapTools.View.UserControls
 
         public TreeViewEx()
         {
+            AddHandler(TreeViewItem.SelectedEvent, new RoutedEventHandler((sender, e) =>
+            {
+                if(e.OriginalSource is TreeViewItemEx item)
+                    selectedContainer = new WeakReference<TreeViewItemEx>(item);
+            }), true);
             ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(VirtualizingStackPanelEx)));
             VirtualizingStackPanel.SetIsVirtualizing(this, true);
         }

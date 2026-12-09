@@ -30,6 +30,15 @@ namespace MapView.Controls
         public bool DragBoxEnabled { get; set; } = false;   // 드래그 시 드래그박스 그리는지 여부
 
         [Bindable(true)]
+        public new ICommand OnMouseWheel
+        {
+            get => (ICommand)GetValue(OnMouseWheelProperty);
+            set => SetValue(OnMouseWheelProperty, value);
+        }
+        public static readonly DependencyProperty OnMouseWheelProperty =
+            DependencyProperty.Register(nameof(OnMouseWheel), typeof(ICommand), typeof(MouseTool));
+
+        [Bindable(true)]
         public Cursor DefaultCursor // 기본 커서 모양
         {
             get => (Cursor)GetValue(DefaultCursorProperty);

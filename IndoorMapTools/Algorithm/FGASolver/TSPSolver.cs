@@ -26,6 +26,16 @@ namespace IndoorMapTools.Algorithm.FGASolver
         private const int SCORE_SAME_AREA = 1;
         private const int SCORE_NULL_CELL = 999;
         private const int SCORE_DIFF_AREA = 1000;
+        public const int DefaultTwoOptMaxPasses = 8;
+        private readonly int twoOptMaxPasses;
+
+        public TSPSolver() : this(DefaultTwoOptMaxPasses) { }
+
+        public TSPSolver(int twoOptMaxPasses)
+        {
+            if(twoOptMaxPasses < 0) throw new ArgumentOutOfRangeException(nameof(twoOptMaxPasses));
+            this.twoOptMaxPasses = twoOptMaxPasses;
+        }
 
         // Edge 구조체 (undirected 간선)
         public struct TSPEdge : IComparable<TSPEdge>
@@ -45,45 +55,17 @@ namespace IndoorMapTools.Algorithm.FGASolver
                 => Weight.CompareTo(other.Weight);
         }
 
-        private List<TSPEdge> GreedyMatching(List<int> oddVertices, uint[,] matrix)
+        private List<TSPEdge> MinimumMatching(List<int> oddVertices, uint[,] matrix)
         {
+            var costs = new uint[oddVertices.Count, oddVertices.Count];
+            for(int i = 0; i < oddVertices.Count; i++)
+                for(int j = i + 1; j < oddVertices.Count; j++)
+                    costs[i, j] = costs[j, i] = matrix[oddVertices[i], oddVertices[j]];
+            var mate = MinimumWeightPerfectMatching.Solve(costs);
             var result = new List<TSPEdge>();
-            var used = new HashSet<int>();
-
-            while(used.Count < oddVertices.Count)
-            {
-                int bestI = -1, bestJ = -1;
-                uint bestCost = uint.MaxValue;
-
-                for(int i = 0; i < oddVertices.Count; i++)
-                {
-                    if(used.Contains(oddVertices[i])) continue;
-
-                    for(int j = i + 1; j < oddVertices.Count; j++)
-                    {
-                        if(used.Contains(oddVertices[j])) continue;
-
-                        uint cost = matrix[oddVertices[i], oddVertices[j]];
-                        if(cost < bestCost)
-                        {
-                            bestI = i;
-                            bestJ = j;
-                            bestCost = cost;
-                        }
-                    }
-                }
-
-                if(bestI == -1 || bestJ == -1)
-                    throw new InvalidOperationException("Greedy matching failed: no valid pair found.");
-
-                int u = oddVertices[bestI];
-                int v = oddVertices[bestJ];
-                result.Add(new TSPEdge(u, v, matrix[u, v]));
-
-                used.Add(u);
-                used.Add(v);
-            }
-
+            for(int i = 0; i < mate.Length; i++)
+                if(i < mate[i])
+                    result.Add(new TSPEdge(oddVertices[i], oddVertices[mate[i]], costs[i, mate[i]]));
             return result;
         }
 
@@ -159,7 +141,7 @@ namespace IndoorMapTools.Algorithm.FGASolver
                 uint minKey = uint.MaxValue;
                 for(int v = 0; v < n; v++)
                 {
-                    if(!inMST[v] && key[v] < minKey)
+                    if(!inMST[v] && (u == -1 || key[v] < minKey))
                     {
                         minKey = key[v];
                         u = v;
@@ -173,7 +155,7 @@ namespace IndoorMapTools.Algorithm.FGASolver
                 // u의 모든 인접 정점 v에 대해 key값 갱신
                 for(int v = 0; v < n; v++)
                 {
-                    if(!inMST[v] && matrix[u, v] < key[v])
+                    if(!inMST[v] && (parent[v] == -1 || matrix[u, v] < key[v]))
                     {
                         key[v] = matrix[u, v];
                         parent[v] = u;
@@ -195,7 +177,14 @@ namespace IndoorMapTools.Algorithm.FGASolver
         // 반환: Hamiltonian Tour (int 배열)
         public int[] SolveChristofides(uint[,] matrix)
         {
+            if(matrix == null) throw new ArgumentNullException(nameof(matrix));
             int n = matrix.GetLength(0);
+            if(matrix.GetLength(1) != n)
+                throw new ArgumentException("The cost matrix must be square.", nameof(matrix));
+            for(int i = 0; i < n; i++)
+                for(int j = i + 1; j < n; j++)
+                    if(matrix[i, j] != matrix[j, i])
+                        throw new ArgumentException("The cost matrix must be symmetric.", nameof(matrix));
             if(n == 0) return Array.Empty<int>();
 
             // 1. Prim 알고리즘을 이용하여 MST 계산
@@ -215,8 +204,8 @@ namespace IndoorMapTools.Algorithm.FGASolver
                 if(degree[i] % 2 == 1)
                     oddVertices.Add(i);
 
-            // 3. 홀수 정점에 대해 최소 가중치 완전 매칭 (DP로 계산)
-            List<TSPEdge> matchingEdges = GreedyMatching(oddVertices, matrix);
+            // 3. Exact minimum-weight perfect matching of odd-degree vertices.
+            List<TSPEdge> matchingEdges = MinimumMatching(oddVertices, matrix);
 
             // 4. MST와 matching 간선을 합쳐 Eulerian multigraph 구성 (무방향 그래프)
             var multigraph = new Dictionary<int, List<int>>();
@@ -240,8 +229,83 @@ namespace IndoorMapTools.Algorithm.FGASolver
             return hamiltonianTour.ToArray();
         }
 
+        private static long GetExpansion(int[,] fgaMatrix, int[] order)
+        {
+            long total = 0;
+            var changes = new int[order.Length + 1];
+            var spans = new Dictionary<int, (int Start, int End)>();
+            for(int floor = 0; floor < fgaMatrix.GetLength(1); floor++)
+            {
+                spans.Clear();
+                Array.Clear(changes, 0, changes.Length);
+                for(int column = 0; column < order.Length; column++)
+                {
+                    int area = fgaMatrix[order[column], floor];
+                    if(area == 0) continue;
+                    if(spans.TryGetValue(area, out var span)) spans[area] = (span.Start, column);
+                    else spans.Add(area, (column, column));
+                }
+                // Closed Area spans need as many rows as their maximum simultaneous overlap.
+                foreach(var span in spans.Values)
+                {
+                    changes[span.Start]++;
+                    changes[span.End + 1]--;
+                }
+                int active = 0, peak = 0;
+                for(int column = 0; column < order.Length; column++)
+                {
+                    active += changes[column];
+                    peak = Math.Max(peak, active);
+                }
+                total += Math.Max(0, peak - 1);
+            }
+            return total;
+        }
+
+        // 논문에 추가한 후처리: 순회 절단 결과에 설정된 상한만큼 2-opt 적용.
+        // 상한이 0이거나 expansion이 0이면 생략. 매회 인접 점수를 가장 많이 낮추는
+        // 구간 뒤집기 하나를 적용하고, 엄격한 점수 개선이 없으면 종료.
+        // 최종 실제 expansion이 증가하면 후처리 전 순서 유지.
+        private static int[] RefineOrder(int[,] fgaMatrix, uint[,] costs, int[] original, int maxPasses)
+        {
+            if(maxPasses == 0 || original.Length < 3) return original;
+            long originalExpansion = GetExpansion(fgaMatrix, original);
+            if(originalExpansion == 0) return original;
+
+            var candidate = (int[])original.Clone();
+            bool changed = false;
+            for(int pass = 0; pass < maxPasses; pass++)
+            {
+                long bestDelta = 0;
+                int bestStart = -1, bestEnd = -1;
+                for(int start = 0; start < candidate.Length - 1; start++)
+                    for(int end = start + 1; end < candidate.Length; end++)
+                    {
+                        // Symmetric costs cancel inside the reversed segment; only its boundaries change.
+                        long delta = 0;
+                        if(start > 0)
+                            delta += (long)costs[candidate[start - 1], candidate[end]]
+                                - costs[candidate[start - 1], candidate[start]];
+                        if(end < candidate.Length - 1)
+                            delta += (long)costs[candidate[start], candidate[end + 1]]
+                                - costs[candidate[end], candidate[end + 1]];
+                        if(delta < bestDelta)
+                        {
+                            bestDelta = delta;
+                            bestStart = start;
+                            bestEnd = end;
+                        }
+                    }
+                if(bestStart < 0) break;
+                Array.Reverse(candidate, bestStart, bestEnd - bestStart + 1);
+                changed = true;
+            }
+            return changed && GetExpansion(fgaMatrix, candidate) <= originalExpansion ? candidate : original;
+        }
+
         public int[] Solve(int[,] fgaMatrix)
         {
+            if(fgaMatrix == null) throw new ArgumentNullException(nameof(fgaMatrix));
             // TSP를 위한 cost matrix 생성
             int groupCount = fgaMatrix.GetLength(0);
             int floorCount = fgaMatrix.GetLength(1);
@@ -258,9 +322,12 @@ namespace IndoorMapTools.Algorithm.FGASolver
 
                     for(int f = 0; f < floorCount; f++)
                     {
-                        if(fgaMatrix[g1, f] == 0 || fgaMatrix[g2, f] == 0) score += SCORE_NULL_CELL; // Null cell
-                        else if(fgaMatrix[g1, f] == fgaMatrix[g2, f]) score += SCORE_SAME_AREA; // 같은 Area
-                        else score += SCORE_DIFF_AREA;
+                        checked
+                        {
+                            if(fgaMatrix[g1, f] == 0 || fgaMatrix[g2, f] == 0) score += SCORE_NULL_CELL;
+                            else if(fgaMatrix[g1, f] == fgaMatrix[g2, f]) score += SCORE_SAME_AREA;
+                            else score += SCORE_DIFF_AREA;
+                        }
                     }
 
                     costMatrix[g1, g2] = score; // 정방향 추가
@@ -285,8 +352,10 @@ namespace IndoorMapTools.Algorithm.FGASolver
             }
 
             var groupOrder = new int[order.Length];
-            for(int groupIndex = 1; groupIndex < order.Length; groupIndex++)
+            for(int groupIndex = 0; groupIndex < order.Length; groupIndex++)
                 groupOrder[groupIndex] = order[(groupIndex + maxCostIndex) % order.Length];
+
+            groupOrder = RefineOrder(fgaMatrix, costMatrix, groupOrder, twoOptMaxPasses);
 
             //uint[,] testMatrix = GenerateRandomMatrix(24);
             //uint[,] testMatrix = ImportWeightTable("edge_weights.txt");
